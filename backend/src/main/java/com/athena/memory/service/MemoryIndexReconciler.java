@@ -71,8 +71,7 @@ final class MemoryIndexReconciler {
         List<UserMemoryEntity> existing = memoryMapper.selectList(
                 new QueryWrapper<UserMemoryEntity>()
                         .select("id")
-                        .in("id", memoryIds)
-                        .isNull("eval_trial_id"));
+                        .in("id", memoryIds));
         Set<String> existingIds = new HashSet<>();
         if (existing != null) {
             for (UserMemoryEntity row : existing) {

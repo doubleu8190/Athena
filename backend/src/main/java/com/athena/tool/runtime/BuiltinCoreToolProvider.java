@@ -118,20 +118,6 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                     """
                             .formatted(SessionFileService.MAX_TEXT_READ_LIMIT));
 
-    private static final Map<String, Object> SCHEMA_KNOWLEDGE_SEARCH =
-            JsonSchemas.parseObject(
-                    """
-                    {
-                      "type": "object",
-                      "properties": {
-                        "query": {"type": "string", "minLength": 1, "description": "检索关键词或问题"},
-                        "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "返回命中片段数量上限（1-8）"}
-                      },
-                      "required": ["query"],
-                      "additionalProperties": false
-                    }\
-                    """);
-
     private static final Map<String, Object> SCHEMA_REQUEST_USER_INPUT =
             JsonSchemas.parseObject(
                     """
@@ -242,13 +228,6 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                             "read_session_file",
                             "读取当前会话中指定文本文件的内容",
                             SCHEMA_READ_SESSION_FILE,
-                            false,
-                            ToolSideEffectLevels.READ),
-                    new BuiltinToolSpec(
-                            BuiltinToolExecutor.KNOWLEDGE_SEARCH_TOOL_ID,
-                            "knowledge_search",
-                            "检索当前会话关联的企业知识库文档片段",
-                            SCHEMA_KNOWLEDGE_SEARCH,
                             false,
                             ToolSideEffectLevels.READ),
                     new BuiltinToolSpec(
@@ -429,7 +408,6 @@ public class BuiltinCoreToolProvider implements ToolProvider {
                         execCtx.sessionId(),
                         session != null ? session.getProjectId() : null,
                         run != null ? run.knowledgeBaseIds() : null,
-                        run != null ? run.evalTrialId() : null,
                         execCtx.options().retrieval());
         ToolRetryExecutor.RetryOptions retryOptions =
                 new ToolRetryExecutor.RetryOptions(

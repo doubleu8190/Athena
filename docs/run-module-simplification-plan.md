@@ -1,3 +1,5 @@
+> [!NOTE] 历史归档文档：后端内嵌的 `com.athena.eval` 模块与 `eval_*` 表已移除，评测能力已迁移至独立 `eval/` 子项目。
+
 # com.athena.run 模块代码精简方案（放宽 600 行门禁）
 
 - **分析对象**：`backend/src/main/java/com/athena/run/*`

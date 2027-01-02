@@ -259,7 +259,12 @@ class QdrantRealIntegrationTest {
                     TestProperties.rerank()
                             .baseUrl("")
                             .build();
-            var rerankClient = new RemoteRerankClient(disabledRerankProps, http);
+            var rerankClient =
+                    new RemoteRerankClient(
+                            disabledRerankProps,
+                            http,
+                            new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                                    .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
             var search =
                     new KnowledgeSearchService(
                             access,
@@ -277,7 +282,7 @@ class QdrantRealIntegrationTest {
             var hook = new KnowledgeSearchHookImpl(search);
             var context =
                     new BuiltinExecutionContext(
-                            "u1", "session", null, List.of("kb"), null, RetrievalOptions.DEFAULT);
+                            "u1", "session", null, List.of("kb"), RetrievalOptions.DEFAULT);
             var tool = hook.search(context, Map.of("query", "VPN", "limit", 8));
             assertThat(tool.success()).isTrue();
             @SuppressWarnings("unchecked")

@@ -6,8 +6,6 @@ export interface CheckpointTreePanelProps {
   checkpoints: StudioCheckpointItem[];
   selectedId: string | null;
   onSelect: (ck: StudioCheckpointItem) => void;
-  onExportToEval?: (ck: StudioCheckpointItem) => void;
-  onStartAbEval?: (ck: StudioCheckpointItem) => void;
 }
 
 interface TreeRow {
@@ -64,8 +62,6 @@ export function CheckpointTreePanel({
   checkpoints,
   selectedId,
   onSelect,
-  onExportToEval,
-  onStartAbEval,
 }: CheckpointTreePanelProps) {
   const treeRows = useMemo(
     () => buildCheckpointTreeRows(checkpoints),
@@ -115,28 +111,6 @@ export function CheckpointTreePanel({
                       : ""}
                   </span>
                 </button>
-                {active && (onExportToEval || onStartAbEval) ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {onExportToEval ? (
-                      <button
-                        className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 text-[10px] text-text-primary hover:bg-surface-subtle"
-                        onClick={() => onExportToEval(ck)}
-                        type="button"
-                      >
-                        导出为 Eval 样本
-                      </button>
-                    ) : null}
-                    {onStartAbEval ? (
-                      <button
-                        className="rounded border border-brand/40 bg-brand/10 px-1.5 py-0.5 text-[10px] text-brand hover:bg-brand/20"
-                        onClick={() => onStartAbEval(ck)}
-                        type="button"
-                      >
-                        A/B 分叉评测
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
               </div>
             );
           })}

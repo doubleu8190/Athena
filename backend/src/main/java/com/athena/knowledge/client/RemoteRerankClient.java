@@ -2,6 +2,9 @@ package com.athena.knowledge.client;
 
 import com.athena.config.properties.RerankProperties;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -13,7 +16,11 @@ import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 /**
@@ -25,17 +32,39 @@ public class RemoteRerankClient {
     public static final int MAX_CANDIDATE_LIMIT = 80;
     public static final int MAX_RETRIES_CAP = 3;
 
+    private static final Logger log = LoggerFactory.getLogger(RemoteRerankClient.class);
+    private static final String METRIC_DURATION = "athena.knowledge.rerank.client.duration";
+    private static final String METRIC_RETRIES = "athena.knowledge.rerank.client.retries";
+    private static final String TAG_OUTCOME = "outcome";
+    private static final String TAG_CODE = "code";
+    private static final String OUTCOME_SUCCESS = "success";
+    private static final String OUTCOME_ERROR = "error";
     private static final long RETRY_BACKOFF_MS = 200L;
     private static final long MIN_RETRY_REMAINING_MS = 100L;
+    private static final double LEGACY_SIGMOID_THRESHOLD_WARN_MAX = 0.5;
 
     private final RerankProperties config;
     private final OkHttpClient httpClient;
+    @Nullable private final MeterRegistry meterRegistry;
 
     @Autowired
-    public RemoteRerankClient(RerankProperties config, OkHttpClient okHttpClient) {
+    public RemoteRerankClient(
+            RerankProperties config,
+            OkHttpClient okHttpClient,
+            ObjectProvider<MeterRegistry> meterRegistryProvider) {
         this.config = config;
         // 禁止自动跟随重定向，避免外部 Rerank 端点返回 3xx 导致凭据转发或 SSRF 风险
         this.httpClient = KnowledgeHttpSupport.noRedirectClient(okHttpClient);
+        this.meterRegistry = meterRegistryProvider.getIfAvailable();
+        if (isConfigured()
+                && config.scoreNormalization() == RerankProperties.ScoreNormalization.SIGMOID
+                && config.minScore() != null
+                && config.minScore() <= LEGACY_SIGMOID_THRESHOLD_WARN_MAX) {
+            log.warn(
+                    "rerank_config_legacy_threshold_detected min_score={} score_normalization={}",
+                    config.minScore(),
+                    config.scoreNormalization());
+        }
     }
 
     /**
@@ -68,6 +97,13 @@ public class RemoteRerankClient {
 
     public Double getMinScore() {
         return config.minScore();
+    }
+
+    /**
+     * 返回当前生效的重排分数归一化策略。
+     */
+    public RerankProperties.ScoreNormalization getScoreNormalization() {
+        return config.scoreNormalization();
     }
 
     public int getMaxRetries() {
@@ -112,32 +148,68 @@ public class RemoteRerankClient {
 
     private List<RerankItem> executeWithRetries(
             HttpUrl parsedUrl, RequestBody reqBody, int docCount) {
+        long startNanos = System.nanoTime();
         long totalTimeoutMs = Math.max(100L, Math.round(getTimeoutSeconds() * 1000.0));
-        long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs);
+        long deadlineNanos = startNanos + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs);
         int maxAttempts = 1 + getMaxRetries();
         RerankException lastRetryable = null;
+        String outcome = OUTCOME_ERROR;
 
-        for (int attempt = 0; attempt < maxAttempts; attempt++) {
-            long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
-            if (remainingMs < 50L) {
-                throw lastRetryable != null
-                        ? lastRetryable
-                        : new RerankException("rerank_upstream_unavailable", true);
-            }
-            try {
-                String rawBody = executeOnce(parsedUrl, reqBody, remainingMs);
-                return parseResponse(rawBody, docCount);
-            } catch (RerankException e) {
-                if (!e.isRetryable() || attempt + 1 >= maxAttempts) {
-                    throw e;
+        try {
+            for (int attempt = 0; attempt < maxAttempts; attempt++) {
+                long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                if (remainingMs < 50L) {
+                    throw lastRetryable != null
+                            ? lastRetryable
+                            : new RerankException("rerank_upstream_unavailable", true);
                 }
-                lastRetryable = e;
-                sleepForRetry(deadlineNanos, e);
+                try {
+                    String rawBody = executeOnce(parsedUrl, reqBody, remainingMs);
+                    List<RerankItem> parsed =
+                            parseResponse(rawBody, docCount, config.scoreNormalization());
+                    outcome = OUTCOME_SUCCESS;
+                    return parsed;
+                } catch (RerankException e) {
+                    if (!e.isRetryable() || attempt + 1 >= maxAttempts) {
+                        throw e;
+                    }
+                    lastRetryable = e;
+                    recordRetryMetric(e.getCode());
+                    log.warn(
+                            "rerank_client_retry attempt={} max_attempts={} code={} remaining_ms={}",
+                            attempt + 1,
+                            maxAttempts,
+                            e.getCode(),
+                            remainingMs);
+                    sleepForRetry(deadlineNanos, e);
+                }
             }
+            throw lastRetryable != null
+                    ? lastRetryable
+                    : new RerankException("rerank_upstream_unavailable", true);
+        } finally {
+            recordDurationMetric(outcome, Math.max(0L, System.nanoTime() - startNanos));
         }
-        throw lastRetryable != null
-                ? lastRetryable
-                : new RerankException("rerank_upstream_unavailable", true);
+    }
+
+    private void recordDurationMetric(String outcome, long elapsedNanos) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Timer.builder(METRIC_DURATION)
+                .tag(TAG_OUTCOME, outcome)
+                .register(meterRegistry)
+                .record(elapsedNanos, TimeUnit.NANOSECONDS);
+    }
+
+    private void recordRetryMetric(String code) {
+        if (meterRegistry == null) {
+            return;
+        }
+        Counter.builder(METRIC_RETRIES)
+                .tag(TAG_CODE, code)
+                .register(meterRegistry)
+                .increment();
     }
 
     private static void sleepForRetry(long deadlineNanos, RerankException cause) {
@@ -174,12 +246,13 @@ public class RemoteRerankClient {
     }
 
     @SuppressWarnings("null")
-    private static List<RerankItem> parseResponse(String rawBody, int docCount) {
+    private static List<RerankItem> parseResponse(
+            String rawBody, int docCount, RerankProperties.ScoreNormalization normalization) {
         JsonNode itemsNode = extractResultsArray(rawBody);
         boolean[] seen = new boolean[docCount];
         List<RerankItem> items = new ArrayList<>(itemsNode.size());
         for (int pos = 0; pos < itemsNode.size(); pos++) {
-            items.add(parseRerankItem(itemsNode.get(pos), docCount, seen));
+            items.add(parseRerankItem(itemsNode.get(pos), docCount, seen, normalization));
         }
         items.sort(
                 Comparator.comparingDouble(RerankItem::relevanceScore)
@@ -214,7 +287,11 @@ public class RemoteRerankClient {
         return new RerankException(e.getCode(), e.isRetryable());
     }
 
-    private static RerankItem parseRerankItem(JsonNode item, int docCount, boolean[] seen) {
+    private static RerankItem parseRerankItem(
+            JsonNode item,
+            int docCount,
+            boolean[] seen,
+            RerankProperties.ScoreNormalization normalization) {
         if (item == null || !item.isObject()) {
             throw new RerankException("rerank_item_invalid", false);
         }
@@ -227,7 +304,19 @@ public class RemoteRerankClient {
             throw new RerankException("rerank_index_invalid", false);
         }
         seen[idx] = true;
-        return new RerankItem(idx, extractValidScore(item));
+        return new RerankItem(idx, normalizeScore(extractValidScore(item), normalization));
+    }
+
+    private static double normalizeScore(
+            double score, RerankProperties.ScoreNormalization normalization) {
+        if (normalization != RerankProperties.ScoreNormalization.SIGMOID) {
+            return score;
+        }
+        if (score >= 0.0) {
+            return 1.0 / (1.0 + Math.exp(-score));
+        }
+        double exp = Math.exp(score);
+        return exp / (1.0 + exp);
     }
 
     private static double extractValidScore(JsonNode item) {

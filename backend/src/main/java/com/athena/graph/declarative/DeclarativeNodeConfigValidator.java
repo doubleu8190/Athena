@@ -49,6 +49,8 @@ final class DeclarativeNodeConfigValidator {
             case "llm_node" -> validateLlmNode(node, cfg, basePtr, context.lookup(), context.diagnostics());
             case "store_io_node" -> validateStoreIoNode(node, cfg, basePtr, context.diagnostics());
             case "sandbox_script_node" -> validateSandboxNode(node, cfg, basePtr, context.diagnostics());
+            case RagNodeContract.NODE_TYPE_KNOWLEDGE_RETRIEVE -> validateKnowledgeRetrieveNode(node, cfg, basePtr, context.spec(), context.diagnostics());
+            case RagNodeContract.NODE_TYPE_KNOWLEDGE_RERANK -> validateKnowledgeRerankNode(node, cfg, basePtr, context.spec(), context.diagnostics());
             default -> {
             }
         }
@@ -236,6 +238,10 @@ final class DeclarativeNodeConfigValidator {
                     basePtr + "/prompt_version_id",
                     "prompt_version_id"));
         }
+        validateOptionalIntRange(
+                new NodeValidationContext(node.id(), cfg, basePtr, diagnostics),
+                LlmNodeContract.CFG_MAX_INPUT_CHARS,
+                new IntRange(1, Integer.MAX_VALUE));
     }
 
     private void validateStoreIoNode(
@@ -253,6 +259,107 @@ final class DeclarativeNodeConfigValidator {
         validateOptionalCelExpr(node.id(), cfg, "key_expr", basePtr, diagnostics);
         validateOptionalCelExpr(node.id(), cfg, "value_expr", basePtr, diagnostics);
         validateOptionalCelExpr(node.id(), cfg, "query_expr", basePtr, diagnostics);
+    }
+
+    private void validateKnowledgeRetrieveNode(
+            NodeSpec node,
+            Map<String, Object> cfg,
+            String basePtr,
+            GraphSpec spec,
+            List<GraphDiagnostic> diagnostics) {
+        Set<String> channels = spec.channels() == null ? Set.of() : spec.channels().keySet();
+        validateChannelRef(
+                node.id(),
+                cfg,
+                RagNodeContract.CFG_INCREMENT_CHANNEL,
+                channels,
+                basePtr,
+                diagnostics);
+        validateOptionalCelExpr(
+                node.id(), cfg, RagNodeContract.CFG_QUERIES_EXPR, basePtr, diagnostics);
+        validateOptionalCelExpr(
+                node.id(), cfg, RagNodeContract.CFG_BASE_IDS_EXPR, basePtr, diagnostics);
+        NodeValidationContext ctx = new NodeValidationContext(node.id(), cfg, basePtr, diagnostics);
+        validateOptionalIntRange(
+                ctx,
+                RagNodeContract.CFG_CANDIDATE_LIMIT_PER_QUERY,
+                new IntRange(
+                        RagNodeContract.MIN_CANDIDATE_LIMIT_PER_QUERY,
+                        RagNodeContract.MAX_CANDIDATE_LIMIT_PER_QUERY));
+        validateOptionalIntRange(
+                ctx,
+                RagNodeContract.CFG_MAX_PARALLEL_QUERIES,
+                new IntRange(
+                        RagNodeContract.MIN_PARALLEL_QUERIES,
+                        RagNodeContract.MAX_PARALLEL_QUERIES));
+    }
+
+    private void validateKnowledgeRerankNode(
+            NodeSpec node,
+            Map<String, Object> cfg,
+            String basePtr,
+            GraphSpec spec,
+            List<GraphDiagnostic> diagnostics) {
+        Set<String> channels = spec.channels() == null ? Set.of() : spec.channels().keySet();
+        validateChannelRef(
+                node.id(),
+                cfg,
+                RagNodeContract.CFG_CANDIDATES_CHANNEL,
+                channels,
+                basePtr,
+                diagnostics);
+        validateChannelRef(
+                node.id(),
+                cfg,
+                RagNodeContract.CFG_HISTORY_CHANNEL,
+                channels,
+                basePtr,
+                diagnostics);
+        validateOptionalCelExpr(
+                node.id(), cfg, RagNodeContract.CFG_QUERY_EXPR, basePtr, diagnostics);
+        NodeValidationContext ctx = new NodeValidationContext(node.id(), cfg, basePtr, diagnostics);
+        validateOptionalIntRange(
+                ctx,
+                RagNodeContract.OPT_TOP_K,
+                new IntRange(RagNodeContract.MIN_TOP_K, RagNodeContract.MAX_TOP_K));
+        validateOptionalIntRange(
+                ctx,
+                RagNodeContract.OPT_CONTEXT_BUDGET_TOKENS,
+                new IntRange(
+                        RagNodeContract.MIN_CONTEXT_BUDGET_TOKENS,
+                        RagNodeContract.MAX_CONTEXT_BUDGET_TOKENS));
+    }
+
+    private void validateOptionalIntRange(
+            NodeValidationContext ctx, String field, IntRange range) {
+        Object raw = ctx.cfg().get(field);
+        if (raw == null) {
+            return;
+        }
+        if (!(raw instanceof Number num) || num instanceof Double || num instanceof Float) {
+            ctx.diagnostics()
+                    .add(
+                            GraphDiagnostic.error(
+                                    "NODE_CONFIG_INVALID",
+                                    field + " 必须是整数",
+                                    ctx.nodeId(),
+                                    null,
+                                    ctx.basePtr() + "/" + field,
+                                    field));
+            return;
+        }
+        long val = num.longValue();
+        if (val < range.min() || val > range.max()) {
+            ctx.diagnostics()
+                    .add(
+                            GraphDiagnostic.error(
+                                    "NODE_CONFIG_OUT_OF_RANGE",
+                                    field + " 必须在 [" + range.min() + ", " + range.max() + "] 范围内",
+                                    ctx.nodeId(),
+                                    null,
+                                    ctx.basePtr() + "/" + field,
+                                    field));
+        }
     }
 
     private void validateCelMapping(
@@ -349,4 +456,12 @@ final class DeclarativeNodeConfigValidator {
             ValidationMode mode,
             List<GraphDiagnostic> diagnostics) {
     }
+
+    private record IntRange(int min, int max) {}
+
+    private record NodeValidationContext(
+            String nodeId,
+            Map<String, Object> cfg,
+            String basePtr,
+            List<GraphDiagnostic> diagnostics) {}
 }

@@ -14,12 +14,18 @@ import com.athena.knowledge.client.LocalHttpTestServer.StubResponse;
 import com.athena.knowledge.client.RemoteRerankClient.RerankException;
 import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
 import com.fasterxml.jackson.databind.JsonNode;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 /**
  * RemoteRerankClient 单元测试：验证标准 /rerank 请求契约、多格式解析、有限重试、总超时预算与安全限制。
@@ -28,11 +34,17 @@ class RemoteRerankClientTest {
 
     private LocalHttpTestServer server;
     private OkHttpClient okHttpClient;
+    private SimpleMeterRegistry meterRegistry;
+    private ObjectProvider<MeterRegistry> meterRegistryProvider;
 
     @BeforeEach
     void setUp() throws Exception {
         server = new LocalHttpTestServer();
         okHttpClient = new OkHttpClient.Builder().build();
+        meterRegistry = new SimpleMeterRegistry();
+        StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
+        beanFactory.addBean("meterRegistry", meterRegistry);
+        meterRegistryProvider = beanFactory.getBeanProvider(MeterRegistry.class);
     }
 
     @AfterEach
@@ -53,6 +65,7 @@ class RemoteRerankClientTest {
                         .baseUrl(server.url("/v1"))
                         .apiKey("sk-rerank-secret")
                         .model("BAAI/bge-reranker-v2-m3")
+                        .scoreNormalization(RerankProperties.ScoreNormalization.NONE)
                         .build();
 
         server.enqueue(
@@ -66,7 +79,7 @@ class RemoteRerankClientTest {
                         }
                         """));
 
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
         List<RerankItem> items = client.rerank("差旅住宿标准", List.of("片段A", "片段B"), 5);
 
         assertEquals(2, items.size());
@@ -98,7 +111,7 @@ class RemoteRerankClientTest {
                         {"results":[{"index":0,"relevance_score":0.8}]}
                         """));
 
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
         List<RerankItem> items = client.rerank("q", List.of("doc"), 1);
 
         assertEquals(1, items.size());
@@ -111,8 +124,9 @@ class RemoteRerankClientTest {
         RerankProperties props =
                 TestProperties.rerank()
                         .baseUrl(server.url("/v1"))
+                        .scoreNormalization(RerankProperties.ScoreNormalization.NONE)
                         .build();
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
 
         server.enqueue(
                 StubResponse.okJson(
@@ -138,8 +152,9 @@ class RemoteRerankClientTest {
                         .baseUrl(server.url("/v1"))
                         .maxRetries(1)
                         .timeoutSeconds(5.0)
+                        .scoreNormalization(RerankProperties.ScoreNormalization.NONE)
                         .build();
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
 
         server.enqueue(StubResponse.status(429, "{\"error\":\"rate limit\"}"));
         server.enqueue(
@@ -162,6 +177,19 @@ class RemoteRerankClientTest {
         List<RerankItem> after500 = client.rerank("q", List.of("doc"), 1);
         assertEquals(List.of(new RerankItem(0, 0.81)), after500);
         assertEquals(4, server.getRequestCount());
+
+        Timer successTimer =
+                meterRegistry
+                        .find("athena.knowledge.rerank.client.duration")
+                        .tag("outcome", "success")
+                        .timer();
+        assertTrue(successTimer != null && successTimer.count() == 2L);
+        Counter upstreamRetries =
+                meterRegistry
+                        .find("athena.knowledge.rerank.client.retries")
+                        .tag("code", "rerank_upstream_error")
+                        .counter();
+        assertTrue(upstreamRetries != null && upstreamRetries.count() == 2.0);
     }
 
     @Test
@@ -172,7 +200,7 @@ class RemoteRerankClientTest {
                         .apiKey("sk-secret")
                         .maxRetries(1)
                         .build();
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
 
         server.enqueue(StubResponse.status(400, "{\"error\":\"bad request\"}"));
         RerankException badReq =
@@ -203,7 +231,7 @@ class RemoteRerankClientTest {
                         .timeoutSeconds(0.25)
                         .maxRetries(1)
                         .build();
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
 
         server.enqueue(
                 StubResponse.delayedOkJson(
@@ -228,6 +256,12 @@ class RemoteRerankClientTest {
         assertEquals(1, server.getRequestCount());
         assertTrue(elapsedMs < 600, "Total rerank duration exceeded budget: " + elapsedMs + "ms");
         assertFalse(ex.getMessage().contains("sk-secret"));
+        Timer errorTimer =
+                meterRegistry
+                        .find("athena.knowledge.rerank.client.duration")
+                        .tag("outcome", "error")
+                        .timer();
+        assertTrue(errorTimer != null && errorTimer.count() == 1L);
     }
 
     @Test
@@ -237,7 +271,7 @@ class RemoteRerankClientTest {
                         .baseUrl(server.url("/v1"))
                         .apiKey("sk-secret-key")
                         .build();
-        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient);
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
 
         server.enqueue(
                 StubResponse.okJson(
@@ -276,5 +310,69 @@ class RemoteRerankClientTest {
                 assertThrows(RerankException.class, () -> client.rerank("q", List.of("doc0"), 1));
         assertEquals("rerank_response_invalid_json", badJson.getCode());
         assertFalse(badJson.getMessage().contains("sk-secret-key"));
+    }
+
+    @Test
+    void rerankAppliesSigmoidNormalizationWhenConfigured() {
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .scoreNormalization(RerankProperties.ScoreNormalization.SIGMOID)
+                        .build();
+
+        server.enqueue(
+                StubResponse.okJson(
+                        """
+                        {
+                          "results": [
+                            {"index": 0, "relevance_score": -7.67},
+                            {"index": 1, "relevance_score": 0.0},
+                            {"index": 2, "relevance_score": 1.5},
+                            {"index": 3, "relevance_score": 6.75}
+                          ]
+                        }
+                        """));
+
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
+        List<RerankItem> items = client.rerank("q", List.of("a", "b", "c", "d"), 4);
+
+        assertEquals(RerankProperties.ScoreNormalization.SIGMOID, client.getScoreNormalization());
+        assertEquals(4, items.size());
+        assertEquals(3, items.get(0).index());
+        assertEquals(1.0 / (1.0 + Math.exp(-6.75)), items.get(0).relevanceScore(), 1e-9);
+        assertEquals(2, items.get(1).index());
+        assertEquals(1.0 / (1.0 + Math.exp(-1.5)), items.get(1).relevanceScore(), 1e-9);
+        assertEquals(1, items.get(2).index());
+        assertEquals(0.5, items.get(2).relevanceScore(), 1e-9);
+        assertEquals(0, items.get(3).index());
+        assertEquals(1.0 / (1.0 + Math.exp(7.67)), items.get(3).relevanceScore(), 1e-9);
+    }
+
+    @Test
+    void rerankPreservesRawNegativeScoresWhenNormalizationNone() {
+        RerankProperties props =
+                TestProperties.rerank()
+                        .baseUrl(server.url("/v1"))
+                        .scoreNormalization(RerankProperties.ScoreNormalization.NONE)
+                        .build();
+
+        server.enqueue(
+                StubResponse.okJson(
+                        """
+                        {
+                          "results": [
+                            {"index": 0, "relevance_score": -7.67},
+                            {"index": 1, "relevance_score": 4.25}
+                          ]
+                        }
+                        """));
+
+        RemoteRerankClient client = new RemoteRerankClient(props, okHttpClient, meterRegistryProvider);
+        List<RerankItem> items = client.rerank("q", List.of("a", "b"), 2);
+
+        assertEquals(RerankProperties.ScoreNormalization.NONE, client.getScoreNormalization());
+        assertEquals(2, items.size());
+        assertEquals(new RerankItem(1, 4.25), items.get(0));
+        assertEquals(new RerankItem(0, -7.67), items.get(1));
     }
 }

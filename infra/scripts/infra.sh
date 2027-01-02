@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Athena 共享基础设施运维脚本 (PostgreSQL + pgvector, Redis, MinIO, Sandbox, OCR)
+# Athena 共享基础设施运维脚本 (PostgreSQL, Redis, MinIO, Sandbox, OCR)
 # ==============================================================================
 set -Eeuo pipefail
 
@@ -50,6 +50,36 @@ compose_cmd() {
   docker compose --project-directory "$ROOT_DIR" -f "$COMPOSE_FILE" "$@"
 }
 
+ensure_eval_databases() {
+  local pg_eval_db="${POSTGRES_EVAL_DB:-langfuse}"
+  local ch_eval_db="${CLICKHOUSE_EVAL_DB:-langfuse}"
+  if [[ ! "$pg_eval_db" =~ ^[a-zA-Z0-9_]+$ ]]; then
+    fail "POSTGRES_EVAL_DB 仅允许字母、数字与下划线：$pg_eval_db"
+  fi
+  if [[ ! "$ch_eval_db" =~ ^[a-zA-Z0-9_]+$ ]]; then
+    fail "CLICKHOUSE_EVAL_DB 仅允许字母、数字与下划线：$ch_eval_db"
+  fi
+
+  info "确保 PostgreSQL 与 ClickHouse 的 eval 数据库已就绪..."
+  compose_cmd exec -T postgres sh -eu -c '
+    db="$1"
+    user="$(cat /run/secrets/postgres_user)"
+    password="$(cat /run/secrets/postgres_password)"
+    exists="$(PGPASSWORD="$password" psql -X -h 127.0.0.1 -U "$user" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '\''${db}'\''")"
+    if [ "$exists" != "1" ]; then
+      PGPASSWORD="$password" createdb -h 127.0.0.1 -U "$user" --owner="$user" "$db"
+    fi
+  ' -- "$pg_eval_db"
+
+  compose_cmd exec -T clickhouse sh -eu -c '
+    db="$1"
+    user="$(cat /run/secrets/clickhouse_user)"
+    password="$(cat /run/secrets/clickhouse_password)"
+    clickhouse-client --host 127.0.0.1 --user "$user" --password "$password" \
+      --query "CREATE DATABASE IF NOT EXISTS \`${db}\`"
+  ' -- "$ch_eval_db"
+}
+
 cmd_up() {
   command -v docker >/dev/null 2>&1 || fail "未检测到 docker 命令。"
   docker info >/dev/null 2>&1 || fail "Docker 守护进程未运行。"
@@ -58,9 +88,11 @@ cmd_up() {
   python3 "$ROOT_DIR/scripts/bootstrap-secrets.py"
   info "构建沙盒运行时基础镜像 (athena-sandbox-runtime:latest)..."
   compose_cmd --profile sandbox-image build sandbox-runtime
-  info "启动 Athena 共享基础设施 (PostgreSQL, Redis, MinIO, Sandbox Gateway, OCR)..."
+  info "启动 Athena 共享基础设施 (PostgreSQL, Redis, MinIO, ClickHouse, Sandbox Gateway, OCR)..."
   compose_cmd up -d --build
+  compose_cmd up -d --no-build --wait --wait-timeout 240 postgres clickhouse
   compose_cmd wait minio-init >/dev/null 2>&1 || true
+  ensure_eval_databases
   success "Athena 共享基础设施已启动。"
   compose_cmd ps
 }

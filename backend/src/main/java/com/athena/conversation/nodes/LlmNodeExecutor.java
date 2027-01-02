@@ -13,6 +13,7 @@ import com.athena.graph.core.NodeOutcome;
 import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.StateUpdate;
 import com.athena.graph.declarative.GraphSpecModels.NodeSpec;
+import com.athena.graph.declarative.LlmNodeContract;
 import com.athena.graph.runtime.StreamMode;
 import com.athena.llm.client.LlmJsonSchemaFormat;
 import com.athena.llm.client.LlmMessage;
@@ -45,42 +46,39 @@ public final class LlmNodeExecutor {
     @SuppressWarnings("unchecked")
     public static NodeAction create(NodeSpec spec) {
         Map<String, Object> cfg = spec.config() == null ? Map.of() : spec.config();
-        String modelProfileId = str(cfg.get("model_profile_id"));
-        String promptVersionId = str(cfg.get("prompt_version_id"));
-        String systemPromptInline = str(cfg.get("system_prompt_inline"));
-        String inputChannel = str(cfg.get("input_channel"));
-        String outputChannel = str(cfg.get("output_channel"));
-        String reasoningEffort = str(cfg.get("reasoning_effort"));
-        boolean streamEnabled = !Boolean.FALSE.equals(cfg.get("stream_enabled"));
         Map<String, Object> outputSchema =
-                cfg.get("output_schema") instanceof Map<?, ?> m ? (Map<String, Object>) m : null;
-        return (state, ctx) ->
-                execute(
+                cfg.get(LlmNodeContract.CFG_OUTPUT_SCHEMA) instanceof Map<?, ?> m
+                        ? (Map<String, Object>) m
+                        : null;
+        boolean parseJsonOutput = shouldParseJsonOutput(cfg, outputSchema);
+        LlmNodeConfig config =
+                new LlmNodeConfig(
                         spec.id(),
-                        modelProfileId,
-                        promptVersionId,
-                        systemPromptInline,
-                        inputChannel,
-                        outputChannel,
-                        reasoningEffort,
-                        streamEnabled,
+                        str(cfg.get(LlmNodeContract.CFG_MODEL_PROFILE_ID)),
+                        str(cfg.get(LlmNodeContract.CFG_PROMPT_VERSION_ID)),
+                        str(cfg.get(LlmNodeContract.CFG_SYSTEM_PROMPT_INLINE)),
+                        str(cfg.get(LlmNodeContract.CFG_INPUT_CHANNEL)),
+                        extractStringList(cfg.get(LlmNodeContract.CFG_INPUT_CHANNELS)),
+                        str(cfg.get(LlmNodeContract.CFG_OUTPUT_CHANNEL)),
+                        str(cfg.get(LlmNodeContract.CFG_REASONING_EFFORT)),
+                        !Boolean.FALSE.equals(cfg.get(LlmNodeContract.CFG_STREAM_ENABLED)),
                         outputSchema,
-                        state,
-                        ctx);
+                        parseJsonOutput,
+                        extractPositiveInt(cfg.get(LlmNodeContract.CFG_MAX_INPUT_CHARS)));
+        return (state, ctx) -> execute(config, state, ctx);
+    }
+
+    private static boolean shouldParseJsonOutput(
+            Map<String, Object> config, @Nullable Map<String, Object> outputSchema) {
+        Object explicitFlag = config.get(LlmNodeContract.CFG_PARSE_JSON_OUTPUT);
+        if (explicitFlag != null) {
+            return Boolean.TRUE.equals(explicitFlag);
+        }
+        return outputSchema != null && !outputSchema.isEmpty();
     }
 
     private static NodeOutcome execute(
-            String nodeId,
-            String modelProfileId,
-            String promptVersionId,
-            String systemPromptInline,
-            String inputChannel,
-            String outputChannel,
-            String reasoningEffort,
-            boolean streamEnabled,
-            Map<String, Object> outputSchema,
-            NodeStateView state,
-            NodeContext ctx) {
+            LlmNodeConfig config, NodeStateView state, NodeContext ctx) {
         LlmNodeRuntime runtime = ctx.extension(LlmNodeRuntime.class).orElse(null);
         if (runtime == null
                 || runtime.llmClient() == null
@@ -88,35 +86,46 @@ public final class LlmNodeExecutor {
             return new StateUpdate(Map.of());
         }
         String effectiveProfileId =
-                !modelProfileId.isEmpty() ? modelProfileId : runtime.defaultModelProfileId();
+                !config.modelProfileId().isEmpty()
+                        ? config.modelProfileId()
+                        : runtime.defaultModelProfileId();
         String effectiveReasoningEffort =
-                !reasoningEffort.isEmpty()
-                        ? reasoningEffort
-                        : str(state.inputPayload().get("reasoning_effort"));
+                !config.reasoningEffort().isEmpty()
+                        ? config.reasoningEffort()
+                        : str(state.inputPayload().get(LlmNodeContract.CFG_REASONING_EFFORT));
         validateLlmPolicy(ctx, effectiveProfileId, effectiveReasoningEffort);
 
         RuntimeModelProfile profile =
                 runtime.modelProfileService().resolveRuntimeCredentials(effectiveProfileId);
         String overridePromptVersionId =
-                str(state.inputPayload().get("override_prompt_version_id"));
+                str(state.inputPayload().get(LlmNodeContract.INPUT_OVERRIDE_PROMPT_VERSION_ID));
         String effectivePromptVersionId =
-                !overridePromptVersionId.isEmpty() ? overridePromptVersionId : promptVersionId;
+                !overridePromptVersionId.isEmpty()
+                        ? overridePromptVersionId
+                        : config.promptVersionId();
         String systemPrompt =
-                resolveSystemPrompt(runtime, effectivePromptVersionId, systemPromptInline);
-        List<LlmMessage> messages = buildMessages(systemPrompt, inputChannel, state);
+                resolveSystemPrompt(
+                        runtime, effectivePromptVersionId, config.systemPromptInline());
+        List<LlmMessage> messages =
+                buildMessages(
+                        systemPrompt,
+                        config.inputChannel(),
+                        config.inputChannels(),
+                        state,
+                        config.maxInputChars());
         List<LlmToolDefinition> tools = resolveTools(runtime, ctx);
 
         LlmRequest request =
                 buildLlmRequest(
-                        nodeId, runtime, messages, tools, effectiveReasoningEffort, outputSchema);
+                        config, runtime, messages, tools, effectiveReasoningEffort);
 
         long startedAt = System.nanoTime();
         long[] ttftMs = new long[] {-1L};
         LlmStreamListener listener =
-                buildStreamListener(ctx, nodeId, streamEnabled, startedAt, ttftMs);
+                buildStreamListener(ctx, config.nodeId(), config.streamEnabled(), startedAt, ttftMs);
         LlmStreamResult result = runtime.llmClient().stream(profile, request, listener);
         reportTelemetry(ctx, result, ttftMs[0] >= 0L ? ttftMs[0] : null);
-        return buildOutcome(outputChannel, result);
+        return buildOutcome(config, ctx.runId(), result);
     }
 
     private static void validateLlmPolicy(
@@ -134,12 +143,11 @@ public final class LlmNodeExecutor {
     }
 
     private static LlmRequest buildLlmRequest(
-            String nodeId,
+            LlmNodeConfig config,
             LlmNodeRuntime runtime,
             List<LlmMessage> messages,
             List<LlmToolDefinition> tools,
-            String reasoningEffort,
-            Map<String, Object> outputSchema) {
+            String reasoningEffort) {
         LlmRequest.Builder reqBuilder =
                 LlmRequest.builder().messages(messages).tools(tools).sessionId(runtime.sessionId());
         if (!reasoningEffort.isEmpty()) {
@@ -151,17 +159,25 @@ public final class LlmNodeExecutor {
                 // 忽略无法映射的 reasoning_effort 枚举值。
             }
         }
+        Map<String, Object> outputSchema = config.outputSchema();
         if (outputSchema != null && !outputSchema.isEmpty()) {
             reqBuilder.responseFormat(
-                    new LlmJsonSchemaFormat(nodeId + "_output", outputSchema, false));
+                    new LlmJsonSchemaFormat(config.nodeId() + "_output", outputSchema, false));
         }
         return reqBuilder.build();
     }
 
-    private static NodeOutcome buildOutcome(String outputChannel, LlmStreamResult result) {
+    private static NodeOutcome buildOutcome(
+            LlmNodeConfig config, @Nullable String runId, LlmStreamResult result) {
         Map<String, Object> writes = new LinkedHashMap<>();
+        String outputChannel = config.outputChannel();
         if (!outputChannel.isEmpty()) {
-            writes.put(outputChannel, result.content() == null ? "" : result.content());
+            String raw = result.content() == null ? "" : result.content();
+            Object outputVal =
+                    config.parseJsonOutput()
+                            ? tryParseJson(config.nodeId(), runId, raw, config.outputSchema())
+                            : raw;
+            writes.put(outputChannel, outputVal);
         }
         if (result.toolCalls() != null && !result.toolCalls().isEmpty()) {
             List<Map<String, Object>> calls = new ArrayList<>();
@@ -173,19 +189,109 @@ public final class LlmNodeExecutor {
                                 "arguments_json",
                                         tc.argumentsJson().isEmpty() ? "{}" : tc.argumentsJson()));
             }
-            writes.put("pending_tool_calls", calls);
+            writes.put(LlmNodeContract.CHANNEL_PENDING_TOOL_CALLS, calls);
         }
         return new StateUpdate(writes);
     }
 
-    private static void reportTelemetry(NodeContext ctx, LlmStreamResult result, Long ttftMs) {
+    private static Object tryParseJson(
+            String nodeId,
+            @Nullable String runId,
+            String raw,
+            @Nullable Map<String, Object> outputSchema) {
+        String candidate = stripMarkdownCodeFence(raw);
+        if (candidate.isEmpty()) {
+            return raw;
+        }
+        char first = candidate.charAt(0);
+        if (first != '{' && first != '[') {
+            return raw;
+        }
+        try {
+            Object parsed = JacksonConfig.sharedJsonMapper().readValue(candidate, Object.class);
+            if (parsed instanceof Map<?, ?> parsedMap && outputSchema != null) {
+                warnIfSchemaMismatch(parsedMap, outputSchema, nodeId, runId);
+            }
+            return parsed;
+        } catch (JsonProcessingException e) {
+            log.warn(
+                    "llm_node_json_parse_failed node_id={} run_id={} err_type={}",
+                    nodeId,
+                    runId == null ? "" : runId,
+                    e.getClass().getSimpleName());
+            return raw;
+        }
+    }
+
+    private static void warnIfSchemaMismatch(
+            Map<?, ?> parsedMap,
+            Map<String, Object> outputSchema,
+            String nodeId,
+            @Nullable String runId) {
+        String safeRunId = runId == null ? "" : runId;
+        if (outputSchema.get("required") instanceof List<?> requiredFields) {
+            for (Object field : requiredFields) {
+                if (field instanceof String key && !parsedMap.containsKey(key)) {
+                    log.warn(
+                            "llm_node_schema_mismatch node_id={} run_id={} reason=missing_required"
+                                    + " field={}",
+                            nodeId,
+                            safeRunId,
+                            key);
+                }
+            }
+        }
+        if (!(outputSchema.get("properties") instanceof Map<?, ?> properties)) {
+            return;
+        }
+        for (Map.Entry<?, ?> entry : properties.entrySet()) {
+            if (!(entry.getKey() instanceof String field)
+                    || !(entry.getValue() instanceof Map<?, ?> propSchema)
+                    || !(propSchema.get("enum") instanceof List<?> allowedValues)) {
+                continue;
+            }
+            Object actual = parsedMap.get(field);
+            if (actual != null && !allowedValues.contains(actual)) {
+                log.warn(
+                        "llm_node_schema_mismatch node_id={} run_id={} reason=enum_mismatch"
+                                + " field={}",
+                        nodeId,
+                        safeRunId,
+                        field);
+            }
+        }
+    }
+
+    private static String stripMarkdownCodeFence(@Nullable String text) {
+        if (text == null) {
+            return "";
+        }
+        String trimmed = text.trim();
+        if (!trimmed.startsWith("```")) {
+            return trimmed;
+        }
+        int firstNewline = trimmed.indexOf('\n');
+        if (firstNewline < 0) {
+            return trimmed;
+        }
+        int closingFence = trimmed.lastIndexOf("```");
+        if (closingFence <= firstNewline) {
+            return trimmed;
+        }
+        return trimmed.substring(firstNewline + 1, closingFence).trim();
+    }
+
+    private static void reportTelemetry(
+            NodeContext ctx, LlmStreamResult result, @Nullable Long ttftMs) {
         if (ctx.telemetryCollector() == null || result == null) {
             return;
         }
         var usage = result.usage();
-        int inputTokens = usage != null ? usage.inputTokens() : 0;
-        int cachedTokens = usage != null ? usage.cachedInputTokens() : 0;
-        int outputTokens = usage != null ? usage.outputTokens() : 0;
+        int inputTokens = usage != null && usage.inputTokens() != null ? usage.inputTokens() : 0;
+        int cachedTokens =
+                usage != null && usage.cachedInputTokens() != null ? usage.cachedInputTokens() : 0;
+        int outputTokens =
+                usage != null && usage.outputTokens() != null ? usage.outputTokens() : 0;
         ctx.telemetryCollector()
                 .recordLlmUsage(ctx.taskId(), ttftMs, inputTokens, cachedTokens, outputTokens);
     }
@@ -213,7 +319,11 @@ public final class LlmNodeExecutor {
     }
 
     private static List<LlmMessage> buildMessages(
-            String systemPrompt, String inputChannel, NodeStateView state) {
+            String systemPrompt,
+            String inputChannel,
+            List<String> inputChannels,
+            NodeStateView state,
+            @Nullable Integer maxInputChars) {
         List<CanonicalHistoryEntry> history = extractHistory(state);
         if (!history.isEmpty()) {
             WorkingContextView working = extractWorkingContext(state);
@@ -223,12 +333,33 @@ public final class LlmNodeExecutor {
         if (systemPrompt != null && !systemPrompt.isEmpty()) {
             messages.add(LlmMessage.ofText(LlmRole.SYSTEM, systemPrompt));
         }
-        messages.add(LlmMessage.ofText(LlmRole.USER, resolveUserInput(inputChannel, state)));
+        String userInput = resolveUserInput(inputChannel, inputChannels, state);
+        if (maxInputChars != null && userInput.length() > maxInputChars) {
+            userInput = userInput.substring(0, maxInputChars);
+        }
+        messages.add(LlmMessage.ofText(LlmRole.USER, userInput));
         return messages;
     }
 
-    private static String resolveUserInput(String inputChannel, NodeStateView state) {
+    private static String resolveUserInput(
+            String inputChannel, List<String> inputChannels, NodeStateView state) {
         Map<String, Object> inputPayload = state.inputPayload();
+        if (!inputChannels.isEmpty()) {
+            Map<String, Object> selected = new LinkedHashMap<>();
+            for (String channelName : inputChannels) {
+                Object val = state.get(channelName);
+                if (!isNonEmptyValue(val) && inputPayload != null) {
+                    val = inputPayload.get(channelName);
+                }
+                if (isNonEmptyValue(val)) {
+                    selected.put(channelName, val);
+                }
+            }
+            if (!selected.isEmpty()) {
+                return formatInputValue(selected);
+            }
+            return formatInputPayload(inputPayload);
+        }
         if (!inputChannel.isEmpty()) {
             Object channelVal = state.get(inputChannel);
             if (isNonEmptyValue(channelVal)) {
@@ -373,7 +504,49 @@ public final class LlmNodeExecutor {
         };
     }
 
-    private static String str(Object value) {
+    private static String str(@Nullable Object value) {
         return value instanceof String s ? s.trim() : "";
     }
+
+    private static List<String> extractStringList(@Nullable Object value) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item instanceof String s && !s.isBlank()) {
+                result.add(s.trim());
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    @Nullable
+    private static Integer extractPositiveInt(@Nullable Object value) {
+        if (!(value instanceof Number number)) {
+            return null;
+        }
+        double asDouble = number.doubleValue();
+        if (!Double.isFinite(asDouble)
+                || asDouble != Math.rint(asDouble)
+                || asDouble <= 0
+                || asDouble > Integer.MAX_VALUE) {
+            return null;
+        }
+        return number.intValue();
+    }
+
+    private record LlmNodeConfig(
+            String nodeId,
+            String modelProfileId,
+            String promptVersionId,
+            String systemPromptInline,
+            String inputChannel,
+            List<String> inputChannels,
+            String outputChannel,
+            String reasoningEffort,
+            boolean streamEnabled,
+            @Nullable Map<String, Object> outputSchema,
+            boolean parseJsonOutput,
+            @Nullable Integer maxInputChars) {}
 }

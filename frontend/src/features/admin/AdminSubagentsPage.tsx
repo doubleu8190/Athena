@@ -229,6 +229,16 @@ export function AdminSubagentsPage() {
                         <Badge className="rounded-full" variant="neutral">
                           v{subagent.version}
                         </Badge>
+                        {subagent.execution_mode === "DECLARATIVE_GRAPH" ? (
+                          <Badge className="rounded-full" variant="brand">
+                            声明式图：{subagent.graph_slug ?? subagent.graph_version_id}
+                          </Badge>
+                        ) : null}
+                        {subagent.is_builtin ? (
+                          <Badge className="rounded-full" variant="neutral">
+                            内置
+                          </Badge>
+                        ) : null}
                         <VisibilityBadge
                           departmentName={
                             subagent.visibility_scope === "department"
@@ -314,21 +324,23 @@ export function AdminSubagentsPage() {
                       />
                       编辑
                     </Button>
-                    <Button
-                      aria-label={`删除子智能体：${subagent.name}`}
-                      onClick={() => setDeleteTarget(subagent)}
-                      size="sm"
-                      type="button"
-                      variant="danger-outline"
-                    >
-                      <Trash2
-                        aria-hidden="true"
-                        focusable="false"
-                        size={14}
-                        strokeWidth={1.7}
-                      />
-                      删除
-                    </Button>
+                    {!subagent.is_builtin ? (
+                      <Button
+                        aria-label={`删除子智能体：${subagent.name}`}
+                        onClick={() => setDeleteTarget(subagent)}
+                        size="sm"
+                        type="button"
+                        variant="danger-outline"
+                      >
+                        <Trash2
+                          aria-hidden="true"
+                          focusable="false"
+                          size={14}
+                          strokeWidth={1.7}
+                        />
+                        删除
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               );

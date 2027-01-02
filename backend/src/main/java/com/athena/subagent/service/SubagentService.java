@@ -7,20 +7,17 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.VisibilityGrant;
 import com.athena.access.service.AccessPolicyService;
 import com.athena.access.service.ScopedResourceSupport;
-import com.athena.common.BuiltinToolIds;
 import com.athena.common.CommonUtils;
 import com.athena.common.Ids;
+import com.athena.graph.declarative.GraphVersionResolver;
 import com.athena.llm.entity.LlmModelProfileVersionEntity;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.security.model.AuthContext;
 import com.athena.subagent.entity.SubagentEntity;
-import com.athena.subagent.enums.AvailableToolSourceType;
+import com.athena.subagent.enums.SubagentExecutionMode;
 import com.athena.subagent.mapper.SubagentMapper;
-import com.athena.subagent.mapper.SubagentMapper.EnabledMcpServerRow;
-import com.athena.subagent.mapper.SubagentMapper.McpToolRow;
 import com.athena.subagent.model.SubagentModels;
-import com.athena.subagent.model.SubagentModels.AvailableToolGroupResponse;
-import com.athena.subagent.model.SubagentModels.AvailableToolItemResponse;
+import com.athena.subagent.model.SubagentModels.BuiltInDeclarativeSubagentSpec;
 import com.athena.subagent.model.SubagentModels.SubagentAvailableToolsResponse;
 import com.athena.subagent.model.SubagentModels.SubagentCreateRequest;
 import com.athena.subagent.model.SubagentModels.SubagentEnabledRequest;
@@ -30,13 +27,10 @@ import com.athena.subagent.model.SubagentModels.SubagentUpdateRequest;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -51,14 +45,23 @@ public class SubagentService {
     private final SubagentMapper subagentMapper;
     private final LlmModelProfileVersionMapper modelProfileMapper;
     private final AccessPolicyService accessPolicyService;
+    private final SubagentAvailableToolsSupport availableToolsSupport;
+    private final SubagentDeclarativeGraphSupport declarativeGraphSupport;
 
+    @Autowired
     public SubagentService(
             SubagentMapper subagentMapper,
             LlmModelProfileVersionMapper modelProfileMapper,
-            AccessPolicyService accessPolicyService) {
+            AccessPolicyService accessPolicyService,
+            GraphVersionResolver graphVersionResolver) {
         this.subagentMapper = subagentMapper;
         this.modelProfileMapper = modelProfileMapper;
         this.accessPolicyService = accessPolicyService;
+        this.availableToolsSupport =
+                new SubagentAvailableToolsSupport(subagentMapper, accessPolicyService);
+        this.declarativeGraphSupport =
+                new SubagentDeclarativeGraphSupport(
+                        Objects.requireNonNull(graphVersionResolver, "graphVersionResolver"));
     }
 
     /**
@@ -104,12 +107,7 @@ public class SubagentService {
      */
     public SubagentAvailableToolsResponse listAvailableTools(AuthContext actor) {
         ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
-        List<AvailableToolGroupResponse> groups = new ArrayList<>();
-        List<AvailableToolItemResponse> mcpItems = loadReadableMcpTools(actor.user().id());
-        if (!mcpItems.isEmpty()) {
-            groups.add(new AvailableToolGroupResponse("mcp", "MCP 外部工具", mcpItems));
-        }
-        return new SubagentAvailableToolsResponse(groups);
+        return availableToolsSupport.listAvailableTools(actor.user().id());
     }
 
     /**
@@ -120,10 +118,25 @@ public class SubagentService {
         String userId = actor.user().id();
         ScopedResourceSupport.requireAdminOrDeptAdmin(actor);
 
+        SubagentExecutionMode executionMode =
+                req.executionMode() != null ? req.executionMode() : SubagentExecutionMode.REACT;
+        String graphSlug =
+                executionMode == SubagentExecutionMode.DECLARATIVE_GRAPH
+                        ? CommonUtils.trimToNull(req.graphSlug())
+                        : null;
+        String graphVersionId =
+                executionMode == SubagentExecutionMode.DECLARATIVE_GRAPH
+                        ? CommonUtils.trimToNull(req.graphVersionId())
+                        : null;
+        declarativeGraphSupport.validateDeclarativeGraphBinding(
+                executionMode, graphSlug, graphVersionId);
+
         String slug = validateSlug(req.slug());
         String name = validateName(req.name());
         String description = validateDescription(req.description());
-        String systemPrompt = validateSystemPrompt(req.systemPrompt());
+        String systemPrompt =
+                SubagentDeclarativeGraphSupport.resolveCreateSystemPrompt(
+                        executionMode, req.systemPrompt());
         String modelProfileId = validateAndVerifyModelProfile(req.modelProfileId());
         List<String> allowedTools = validateAndVerifyAllowedTools(req.allowedToolIds());
         Integer maxLlm = validateMaxLlmRequests(req.maxLlmRequests());
@@ -156,6 +169,10 @@ public class SubagentService {
         entity.setOwnerDepartmentId(resolvedVis.ownerDepartmentId());
         entity.setMaxLlmRequests(maxLlm);
         entity.setTimeoutSeconds(timeoutSec);
+        entity.setExecutionMode(executionMode);
+        entity.setGraphSlug(graphSlug);
+        entity.setGraphVersionId(graphVersionId);
+        entity.setIsBuiltin(false);
         entity.setVersion(1);
         entity.setCreatedBy(userId);
         entity.setDeletedAt(null);
@@ -242,6 +259,9 @@ public class SubagentService {
         }
         accessPolicyService.requireManageable(
                 userId, toAccessTarget(entity), "subagent_not_found");
+        if (Boolean.TRUE.equals(entity.getIsBuiltin())) {
+            throw new DomainException(HttpStatus.CONFLICT, "subagent_builtin_delete_forbidden");
+        }
         Instant now = Instant.now();
         entity.setEnabled(false);
         entity.setDeletedAt(now);
@@ -249,6 +269,43 @@ public class SubagentService {
         entity.setUpdatedAt(now);
         subagentMapper.updateById(entity);
         accessPolicyService.deleteResourceGrants(ResourceType.SUBAGENT, subagentId);
+    }
+
+    /**
+     * 启动期幂等注册内置声明式子智能体；若同 Slug 活跃记录已存在则跳过。
+     */
+    @SuppressWarnings("null")
+    @Transactional
+    public void ensureBuiltInDeclarativeSubagent(BuiltInDeclarativeSubagentSpec spec) {
+        SubagentEntity existing =
+                subagentMapper.selectOne(
+                        new LambdaQueryWrapper<SubagentEntity>()
+                                .eq(SubagentEntity::getSlug, spec.slug())
+                                .isNull(SubagentEntity::getDeletedAt)
+                                .last("LIMIT 1"));
+        if (existing != null) {
+            return;
+        }
+        Instant now = Instant.now();
+        SubagentEntity subagent = new SubagentEntity();
+        subagent.setId(spec.id());
+        subagent.setSlug(spec.slug());
+        subagent.setName(spec.name());
+        subagent.setDescription(spec.description());
+        subagent.setSystemPrompt("");
+        subagent.setAllowedToolIds(List.of());
+        subagent.setEnabled(true);
+        subagent.setVisibilityScope(VisibilityScope.COMPANY);
+        subagent.setExecutionMode(SubagentExecutionMode.DECLARATIVE_GRAPH);
+        subagent.setGraphSlug(spec.graphSlug());
+        subagent.setGraphVersionId(null);
+        subagent.setIsBuiltin(true);
+        subagent.setMaxLlmRequests(spec.maxLlmRequests());
+        subagent.setTimeoutSeconds(spec.timeoutSeconds());
+        subagent.setVersion(1);
+        subagent.setCreatedAt(now);
+        subagent.setUpdatedAt(now);
+        subagentMapper.insert(subagent);
     }
 
     /**
@@ -322,18 +379,7 @@ public class SubagentService {
     }
 
     static List<String> normalizeAndValidateAllowedTools(List<String> raw) {
-        if (raw == null || raw.isEmpty()) {
-            return List.of();
-        }
-        Set<String> deduped = new LinkedHashSet<>();
-        for (String item : raw) {
-            deduped.add(validateSingleToolId(item));
-        }
-        if (deduped.size() > SubagentModels.MAX_SUBAGENT_ALLOWED_TOOLS) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "subagent_allowed_tools_invalid");
-        }
-        return List.copyOf(deduped);
+        return SubagentAvailableToolsSupport.normalizeAndValidateAllowedTools(raw);
     }
 
 
@@ -372,75 +418,15 @@ public class SubagentService {
         return id;
     }
 
-    private static List<String> extractExternalToolIds(List<String> toolIds) {
-        List<String> external = new ArrayList<>();
-        for (String id : toolIds) {
-            if (!BuiltinToolIds.isDefaultSubagentTool(id)) {
-                external.add(id);
-            }
-        }
-        return List.copyOf(external);
-    }
-
-    private static String validateSingleToolId(String raw) {
-        String toolId = validateRequiredText(
-                raw,
-                SubagentModels.MAX_SUBAGENT_TOOL_ID_LENGTH,
-                false,
-                "subagent_allowed_tools_invalid");
-        if (SubagentModels.FORBIDDEN_TOOL_IDS.contains(toolId)) {
-            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "subagent_tool_forbidden");
-        }
-        return toolId;
-    }
-
-    @SuppressWarnings("null")
-    private List<AvailableToolItemResponse> loadReadableMcpTools(String userId) {
-        List<EnabledMcpServerRow> servers = subagentMapper.selectEnabledMcpServers();
-        if (servers.isEmpty()) {
-            return List.of();
-        }
-        List<ResourceAccessTarget> candidates = servers.stream()
-                .map(
-                        s -> new ResourceAccessTarget(
-                                ResourceType.MCP_SERVER,
-                                s.id(),
-                                s.visibilityScope(),
-                                null,
-                                s.ownerDepartmentId()))
-                .toList();
-        List<ResourceAccessTarget> readable = accessPolicyService.filterReadableTargets(
-                userId, ResourceType.MCP_SERVER, candidates);
-        if (readable.isEmpty()) {
-            return List.of();
-        }
-
-        Map<String, EnabledMcpServerRow> serverMap = new LinkedHashMap<>();
-        for (EnabledMcpServerRow s : servers) {
-            serverMap.put(s.id(), s);
-        }
-        List<String> serverIds = readable.stream().map(ResourceAccessTarget::resourceId).toList();
-        List<McpToolRow> tools = subagentMapper.selectMcpToolsByServerIds(serverIds);
-        return tools.stream().map(t -> toMcpToolItem(t, serverMap.get(t.serverId()))).toList();
-    }
-
-    private static AvailableToolItemResponse toMcpToolItem(
-            McpToolRow tool, EnabledMcpServerRow server) {
-        return new AvailableToolItemResponse(
-                tool.id(),
-                tool.functionName(),
-                tool.description() != null ? tool.description() : "",
-                AvailableToolSourceType.MCP,
-                Boolean.TRUE.equals(tool.requiresApproval()),
-                tool.serverId(),
-                server != null ? server.name() : null);
-    }
-
     private void applyTextAndExecutionUpdates(
             SubagentEntity entity, String subagentId, SubagentUpdateRequest req) {
         if (req.slug() != null) {
             String nextSlug = validateSlug(req.slug());
             if (!nextSlug.equals(entity.getSlug())) {
+                if (Boolean.TRUE.equals(entity.getIsBuiltin())) {
+                    throw new DomainException(
+                            HttpStatus.CONFLICT, "subagent_builtin_slug_immutable");
+                }
                 ensureActiveSlugAvailable(nextSlug, subagentId);
                 entity.setSlug(nextSlug);
             }
@@ -451,8 +437,16 @@ public class SubagentService {
         if (req.description() != null) {
             entity.setDescription(validateDescription(req.description()));
         }
+        SubagentExecutionMode effectiveMode =
+                declarativeGraphSupport.applyExecutionModeAndGraphUpdates(entity, req);
         if (req.systemPrompt() != null) {
-            entity.setSystemPrompt(validateSystemPrompt(req.systemPrompt()));
+            entity.setSystemPrompt(
+                    effectiveMode == SubagentExecutionMode.DECLARATIVE_GRAPH
+                            ? SubagentDeclarativeGraphSupport.validateDeclarativeSystemPrompt(
+                                    req.systemPrompt())
+                            : validateSystemPrompt(req.systemPrompt()));
+        } else if (effectiveMode == SubagentExecutionMode.REACT) {
+            entity.setSystemPrompt(validateSystemPrompt(entity.getSystemPrompt()));
         }
         if (req.modelProfileId() != null) {
             entity.setModelProfileId(
@@ -502,21 +496,7 @@ public class SubagentService {
     }
 
     private List<String> validateAndVerifyAllowedTools(List<String> raw) {
-        List<String> normalized = normalizeAndValidateAllowedTools(raw);
-        List<String> externalIds = extractExternalToolIds(normalized);
-        if (!externalIds.isEmpty()) {
-            List<String> foundIds = subagentMapper.selectExistingMcpToolIds(externalIds);
-            if (foundIds.size() != externalIds.size()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "subagent_allowed_tools_invalid");
-            }
-            List<String> templatedIds = subagentMapper.selectTemplatedMcpToolIds(externalIds);
-            if (templatedIds.size() != externalIds.size()) {
-                throw new DomainException(
-                        HttpStatus.UNPROCESSABLE_ENTITY, "subagent_mcp_tool_templates_required");
-            }
-        }
-        return externalIds;
+        return availableToolsSupport.validateAndVerifyAllowedTools(raw);
     }
 
     @SuppressWarnings("null")

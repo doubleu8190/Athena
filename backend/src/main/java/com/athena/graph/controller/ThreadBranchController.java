@@ -58,7 +58,6 @@ public class ThreadBranchController {
             @JsonProperty("resume_immediately") Boolean resumeImmediately,
             @JsonProperty("new_user_input") Map<String, Object> newUserInput,
             @JsonProperty("activate_branch") Boolean activateBranch,
-            @JsonProperty("eval_trial_id") String evalTrialId,
             @JsonProperty("metadata") Map<String, Object> metadata) {
     }
 
@@ -165,7 +164,6 @@ public class ThreadBranchController {
                         resumeImmediately,
                         body.newUserInput(),
                         activateBranch,
-                        body.evalTrialId(),
                         body.metadata(),
                         "",
                         body.overridePromptVersionId(),

@@ -1,3 +1,5 @@
+> [!NOTE] 历史归档文档：后端内嵌的 `com.athena.eval` 模块与 `eval_*` 表已移除，评测能力已迁移至独立 `eval/` 子项目。
+
 # Athena 后端代码精简详细实施方案
 
 - **基准设计文档**：[backend-code-simplification-analysis.md](file:///Users/xqy/Documents/code/athena/docs/backend-code-simplification-analysis.md)

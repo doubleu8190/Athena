@@ -9,10 +9,12 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.common.BuiltinToolIds;
+import com.athena.common.PatchField;
 import com.athena.security.enums.UserRole;
 import com.athena.security.model.AuthContext;
 import com.athena.subagent.SubagentPostgresTestSupport;
 import com.athena.subagent.entity.SubagentEntity;
+import com.athena.subagent.enums.SubagentExecutionMode;
 import com.athena.subagent.model.SubagentModels.SubagentCreateRequest;
 import com.athena.subagent.model.SubagentModels.SubagentEnabledRequest;
 import com.athena.subagent.model.SubagentModels.SubagentListResponse;
@@ -98,11 +100,14 @@ class SubagentServiceExtendedTest {
                                             "Company wide",
                                             "Be helpful.",
                                             null,
-                                            List.of(BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID),
+                                            List.of(BuiltinToolIds.MEMORY_SEARCH_TOOL_ID),
                                             true,
                                             null,
                                             null,
                                             VisibilityScope.COMPANY,
+                                            null,
+                                            null,
+                                            SubagentExecutionMode.REACT,
                                             null,
                                             null));
                     SubagentCreateRequest deptOneReq =
@@ -122,7 +127,10 @@ class SubagentServiceExtendedTest {
                                             new VisibilityGrantRequestDto(
                                                     GrantTargetType.DEPARTMENT,
                                                     "dept_1",
-                                                    true)));
+                                                    true)),
+                                    SubagentExecutionMode.REACT,
+                                    null,
+                                    null);
                     // SUBAGENT is not dept_admin manageable -> 403 permission_denied
                     assertThatThrownBy(
                                     () -> ctx.subagentService().createSubagent(deptActor, deptOneReq))
@@ -149,7 +157,10 @@ class SubagentServiceExtendedTest {
                                                     new VisibilityGrantRequestDto(
                                                             GrantTargetType.DEPARTMENT,
                                                             "dept_2",
-                                                            true))));
+                                                            true)),
+                                            SubagentExecutionMode.REACT,
+                                            null,
+                                            null));
 
                     SubagentListResponse adminList =
                             ctx.subagentService().listSubagents(adminActor, 0, 10, true);
@@ -217,6 +228,9 @@ class SubagentServiceExtendedTest {
                                                                     null,
                                                                     VisibilityScope.COMPANY,
                                                                     null,
+                                                                    null,
+                                                                    SubagentExecutionMode.REACT,
+                                                                    null,
                                                                     null)))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("model_profile_not_found");
@@ -239,6 +253,9 @@ class SubagentServiceExtendedTest {
                                                                     null,
                                                                     VisibilityScope.COMPANY,
                                                                     null,
+                                                                    null,
+                                                                    SubagentExecutionMode.REACT,
+                                                                    null,
                                                                     null)))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("subagent_allowed_tools_invalid");
@@ -255,7 +272,7 @@ class SubagentServiceExtendedTest {
                                                     "You are a researcher.",
                                                     "prof_1",
                                                     List.of(
-                                                            BuiltinToolIds.KNOWLEDGE_SEARCH_TOOL_ID,
+                                                            BuiltinToolIds.MEMORY_SEARCH_TOOL_ID,
                                                             "tool_mcp_1"),
                                                     true,
                                                     10,
@@ -266,7 +283,10 @@ class SubagentServiceExtendedTest {
                                                             new VisibilityGrantRequestDto(
                                                                     GrantTargetType.DEPARTMENT,
                                                                     "dept_1",
-                                                                    true))));
+                                                                    true)),
+                                                    SubagentExecutionMode.REACT,
+                                                    null,
+                                                    null));
                     assertThat(created.slug()).isEqualTo("research-agent");
                     assertThat(created.visibilityGrants()).hasSize(1);
                     assertThat(
@@ -288,9 +308,21 @@ class SubagentServiceExtendedTest {
                                                             adminActor,
                                                             created.id(),
                                                             new SubagentUpdateRequest(
-                                                                    0, null, null, null, null, null,
-                                                                    null, null, null, null, null,
-                                                                    null)))
+                                                                    0,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    null,
+                                                                    PatchField.absent(),
+                                                                    PatchField.absent())))
                             .isInstanceOf(DomainException.class)
                             .hasMessage("subagent_version_invalid");
 
@@ -312,7 +344,10 @@ class SubagentServiceExtendedTest {
                                                     90,
                                                     VisibilityScope.COMPANY,
                                                     null,
-                                                    null));
+                                                    null,
+                                                    null,
+                                                    PatchField.absent(),
+                                                    PatchField.absent()));
                     assertThat(updated.slug()).isEqualTo("research-v2");
                     assertThat(updated.version()).isEqualTo(2);
                     assertThat(updated.modelProfileId()).isNull();
@@ -378,6 +413,9 @@ class SubagentServiceExtendedTest {
                                                     null,
                                                     null,
                                                     VisibilityScope.COMPANY,
+                                                    null,
+                                                    null,
+                                                    SubagentExecutionMode.REACT,
                                                     null,
                                                     null));
                     assertThat(recreated.id()).isNotEqualTo(created.id());

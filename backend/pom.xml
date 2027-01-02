@@ -89,7 +89,7 @@
             <version>${mybatis-plus.version}</version>
         </dependency>
 
-        <!-- Flyway & PostgreSQL & pgvector -->
+        <!-- Flyway & PostgreSQL -->
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
@@ -121,15 +121,10 @@
             <version>${minio.version}</version>
         </dependency>
 
-        <!-- OkHttp 与 SSE 客户端（统一替代 JDK HttpClient，与 minio 传递依赖 4.12.0 对齐） -->
+        <!-- OkHttp 客户端（统一替代 JDK HttpClient，与 minio 传递依赖 4.12.0 对齐） -->
         <dependency>
             <groupId>com.squareup.okhttp3</groupId>
             <artifactId>okhttp</artifactId>
-            <version>${okhttp.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>com.squareup.okhttp3</groupId>
-            <artifactId>okhttp-sse</artifactId>
             <version>${okhttp.version}</version>
         </dependency>
 

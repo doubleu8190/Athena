@@ -1,8 +1,6 @@
 package com.athena.observability;
 
 import com.athena.access.service.AccessPolicyService;
-import com.athena.eval.worker.EvalTrialRunner;
-import com.athena.eval.worker.EvalWorkerScheduler;
 import com.athena.memory.service.MemoryIndexService;
 import com.athena.run.service.RunStreamNotificationHub;
 import com.athena.tool.service.ToolEffectReconciliationService;
@@ -121,54 +119,6 @@ public class MetricsConfig {
                             svc -> (double) svc.getSnapshotCacheStats().size())
                     .description("Current number of entries in the local access snapshot cache")
                     .register(registry);
-        };
-    }
-
-    @Bean
-    public MeterBinder evalWorkerMetricsBinder(
-            ObjectProvider<EvalWorkerScheduler> schedulerProvider,
-            ObjectProvider<EvalTrialRunner> runnerProvider) {
-        return registry -> {
-            EvalWorkerScheduler scheduler = schedulerProvider.getIfAvailable();
-            if (scheduler != null) {
-                FunctionCounter.builder(
-                                "eval.trial.lease.renew.failures",
-                                scheduler,
-                                s -> (double) s.getLeaseRenewFailureTotal())
-                        .description("Total number of eval trial lease renewal errors")
-                        .register(registry);
-                FunctionCounter.builder(
-                                "eval.trial.lease.lost",
-                                scheduler,
-                                s -> (double) s.getLeaseLostTotal())
-                        .description(
-                                "Total number of eval trial leases lost during heartbeat renewal")
-                        .register(registry);
-                FunctionCounter.builder(
-                                "eval.trial.lease.expired",
-                                scheduler,
-                                s -> (double) s.getLeaseExpiredTotal())
-                        .description(
-                                "Total number of expired eval trial leases reclaimed as failed")
-                        .register(registry);
-            }
-            EvalTrialRunner runner = runnerProvider.getIfAvailable();
-            if (runner != null) {
-                FunctionCounter.builder(
-                                "eval.trial.grading.timeouts",
-                                runner,
-                                r -> (double) r.getGradingTimeoutTotal())
-                        .description("Total number of eval trials failed due to grading timeout")
-                        .register(registry);
-                FunctionCounter.builder(
-                                "eval.trial.budget.exceeded",
-                                runner,
-                                r -> (double) r.getBudgetExceededTotal())
-                        .description(
-                                "Total number of eval trials stopped due to turn or tool budget"
-                                        + " limits")
-                        .register(registry);
-            }
         };
     }
 

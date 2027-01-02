@@ -3,7 +3,6 @@ package com.athena.config;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.athena.config.properties.EmbeddingProperties;
-import com.athena.config.properties.EvalProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
@@ -88,7 +87,6 @@ class AthenaPropertiesConfigTest {
                             assertThat(runStream.readCount()).isEqualTo(100);
                             assertThat(runStream.heartbeatIntervalMs()).isEqualTo(15_000L);
                             assertThat(runStream.maxConnectionDurationMs()).isEqualTo(0L);
-                            assertThat(context.getBean(EvalProperties.class)).isNotNull();
                             assertThat(context.getBean(ToolProperties.class)).isNotNull();
                             assertThat(context.getBean(RetryProperties.class)).isNotNull();
 

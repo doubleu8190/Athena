@@ -287,7 +287,7 @@ class GraphEngineMigrationPgTest {
                     + " 'RUNNING')");
         jdbc.update(
                 "INSERT INTO graph_runs (id, thread_id, branch_id, graph_version_id, trigger_type,"
-                    + " status) VALUES ('gr_fork_1', 'th_1', 'br_fork', 'gv_1', 'EVAL_REPLAY',"
+                    + " status) VALUES ('gr_fork_1', 'th_1', 'br_fork', 'gv_1', 'FORK_RETRY',"
                     + " 'RUNNING')");
 
         assertThrows(

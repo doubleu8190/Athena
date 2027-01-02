@@ -88,11 +88,6 @@ const AdminSubagentsPage = lazy(() =>
     default: m.AdminSubagentsPage,
   })),
 );
-const AdminEvalsPage = lazy(() =>
-  import("../features/evals/AdminEvalsPage").then((m) => ({
-    default: m.AdminEvalsPage,
-  })),
-);
 const StudioListPage = lazy(() =>
   import("../features/studio/StudioListPage").then((m) => ({
     default: m.StudioListPage,
@@ -189,7 +184,6 @@ export function AppRoutes() {
                   />
                   <Route element={<AdminToolsPage />} path="tools" />
                   <Route element={<AdminSubagentsPage />} path="subagents" />
-                  <Route element={<AdminEvalsPage />} path="evals" />
                   <Route element={<StudioListPage />} path="studio" />
                   <Route
                     element={<StudioWorkspacePage />}

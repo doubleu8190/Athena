@@ -515,6 +515,13 @@ public class DefaultPregelRunner implements PregelRunner {
             for (Channel<?, ?> channel : graph.channels().values()) {
                 values.put(channel.name(), channel.initialValue());
             }
+            if (trigger instanceof RunTrigger.InitialInputTrigger init && init.input() != null) {
+                for (Map.Entry<String, Object> entry : init.input().entrySet()) {
+                    if (graph.channels().containsKey(entry.getKey())) {
+                        values.put(entry.getKey(), entry.getValue());
+                    }
+                }
+            }
         }
         if (trigger instanceof RunTrigger.ForkReplayTrigger fork && fork.statePatch() != null) {
             values.putAll(fork.statePatch());

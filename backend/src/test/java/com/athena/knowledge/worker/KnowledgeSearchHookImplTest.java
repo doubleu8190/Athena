@@ -23,7 +23,7 @@ class KnowledgeSearchHookImplTest {
 
     private static BuiltinExecutionContext ctx(String ownerId, List<String> kbIds) {
         return new BuiltinExecutionContext(
-                ownerId, "ses_1", "proj_1", kbIds, null, RetrievalOptions.DEFAULT);
+                ownerId, "ses_1", "proj_1", kbIds, RetrievalOptions.DEFAULT);
     }
 
     @Test

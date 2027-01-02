@@ -1,0 +1,32 @@
+experiment_name: rag-corrective-ab-demo
+dataset_name: rag-hr-golden-v1
+top_k: 5
+max_concurrency: 4
+strict_corpus_fingerprint: false
+
+thresholds:
+  min_rerank_recall_at_k: 0.70
+  min_citation_grounding: 0.95
+  min_abstention_accuracy: 0.85
+  min_ragas_faithfulness: 0.75
+
+variants:
+  - name: baseline_v1
+    graph_slug: rag_corrective_default
+    graph_version_id: gver_rag_corrective_default_v1
+    knowledge_base_ids:
+      - kb_eval_hr_baseline
+    retrieval_options:
+      top_k: 6
+      rerank_enabled: true
+      context_budget_tokens: 3000
+
+  - name: no_rerank_control
+    graph_slug: rag_corrective_default
+    graph_version_id: gver_rag_corrective_default_v1
+    knowledge_base_ids:
+      - kb_eval_hr_baseline
+    retrieval_options:
+      top_k: 6
+      rerank_enabled: false
+      context_budget_tokens: 3000

@@ -499,7 +499,7 @@ class P0AlignmentPgIntegrationTest {
     @Test
     void resourceAccessPortBlocksNestedResourceIdsAndFailsClosedWithoutMappers() {
         ToolRunView runView = new ToolRunView(
-                "u_owner", "sess_owned", 0, Set.of(), Set.of(), List.of(), null, null,
+                "u_owner", "sess_owned", 0, Set.of(), Set.of(), List.of(), null,
                 AthenaToolPolicies.mainAgentDefault());
         AthenaResourceAccessPort port = new AthenaResourceAccessPort(
                 null, runView, ToolOptions.DEFAULT, null, null, null);

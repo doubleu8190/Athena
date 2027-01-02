@@ -68,7 +68,6 @@ public class GraphRunToolRunResolver implements ToolRunResolver {
                 selectedSkillIds,
                 inputFileIds,
                 knowledgeBaseIds,
-                run.getEvalTrialId(),
                 policy);
     }
 

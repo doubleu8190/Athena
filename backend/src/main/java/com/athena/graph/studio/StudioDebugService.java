@@ -240,7 +240,6 @@ public class StudioDebugService {
                         resumeImmediately,
                         null,
                         false,
-                        null,
                         Map.of("source", "graph_studio"),
                         checkpointNs == null ? "" : checkpointNs,
                         overridePromptVersionId));

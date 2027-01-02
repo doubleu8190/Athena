@@ -4,8 +4,7 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 
 public enum ThreadBranchStatus {
     ACTIVE("ACTIVE"),
-    ARCHIVED("ARCHIVED"),
-    EVAL("EVAL");
+    ARCHIVED("ARCHIVED");
 
     @EnumValue
     private final String value;

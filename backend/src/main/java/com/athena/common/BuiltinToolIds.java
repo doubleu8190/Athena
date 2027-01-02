@@ -36,7 +36,6 @@ public final class BuiltinToolIds {
             MEMORY_DELETE_TOOL_ID,
             SESSION_FILE_LIST_TOOL_ID,
             SESSION_FILE_READ_TOOL_ID,
-            KNOWLEDGE_SEARCH_TOOL_ID,
             SESSION_HISTORY_SEARCH_TOOL_ID,
             TOOL_CALL_RESULT_GET_TOOL_ID,
             REQUEST_USER_INPUT_TOOL_ID,

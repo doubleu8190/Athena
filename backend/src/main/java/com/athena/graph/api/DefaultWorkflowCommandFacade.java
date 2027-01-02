@@ -66,12 +66,4 @@ public class DefaultWorkflowCommandFacade implements WorkflowCommandFacade {
         return Optional.ofNullable(
                 graphRunMapper.claimRunById(runId, workerId, leaseSeconds));
     }
-
-    @Override
-    public int terminateUnfinishedByEvalTrialId(String evalTrialId, String errorCode) {
-        if (evalTrialId == null || evalTrialId.isBlank() || graphRunMapper == null) {
-            return 0;
-        }
-        return graphRunMapper.terminateUnfinishedByEvalTrialId(evalTrialId, errorCode);
-    }
 }

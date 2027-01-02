@@ -26,6 +26,7 @@ import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.SubgraphLookup;
 import com.athena.graph.core.SubgraphResolver;
 import com.athena.graph.declarative.GraphVersionResolver;
+import com.athena.graph.declarative.LlmNodeContract;
 import com.athena.graph.runtime.GraphStreamSink;
 import com.athena.graph.studio.BuiltInCodeGraphBootstrap;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
@@ -40,6 +41,7 @@ import com.athena.run.worker.RunExecutionOptions;
 import com.athena.security.enums.UserRole;
 import com.athena.subagent.service.SubagentService;
 import com.athena.systemprompt.entity.SystemPromptVersionEntity;
+import com.athena.systemprompt.enums.SystemPromptKind;
 import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import com.athena.tool.pipeline.ToolEffectLedgerMapper;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
@@ -189,7 +191,8 @@ public class AthenaGraphRunRuntimeFactory {
                                 contextLoader,
                                 llmClient,
                                 pipelineFactory,
-                                workerProperties),
+                                workerProperties,
+                                graphVersionResolver),
                         new SubagentGraphResolver.Context(
                                 run,
                                 modelProfile,
@@ -241,12 +244,15 @@ public class AthenaGraphRunRuntimeFactory {
         if (run == null || run.getTriggerPayload() == null) {
             return fallbackPrompt;
         }
-        Object rawId = run.getTriggerPayload().get("override_prompt_version_id");
+        Object rawId = run.getTriggerPayload().get(LlmNodeContract.INPUT_OVERRIDE_PROMPT_VERSION_ID);
         if (!(rawId instanceof String promptVersionId) || promptVersionId.isBlank()) {
             return fallbackPrompt;
         }
         var entity = systemPromptVersionMapper.selectById(promptVersionId.trim());
-        if (entity != null && entity.getContent() != null && !entity.getContent().isBlank()) {
+        if (entity != null
+                && entity.getKind() == SystemPromptKind.MAIN
+                && entity.getContent() != null
+                && !entity.getContent().isBlank()) {
             return entity.getContent();
         }
         return fallbackPrompt;
@@ -382,7 +388,6 @@ public class AthenaGraphRunRuntimeFactory {
                         toolRunView.selectedSkillIds(),
                         toolRunView.inputFileIds(),
                         toolRunView.knowledgeBaseIds(),
-                        toolRunView.evalTrialId(),
                         nodeCtx.effectivePolicy());
         return toolBridge.listToolsForRun(scoped, toolOptions);
     }

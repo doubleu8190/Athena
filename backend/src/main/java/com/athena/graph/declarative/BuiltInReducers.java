@@ -21,13 +21,14 @@ public final class BuiltInReducers {
             "append_list",
             "merge_map",
             "sum_usage",
-            "set_union");
+            "set_union",
+            "int_sum");
 
     private BuiltInReducers() {
     }
 
     public static List<String> reducerNames() {
-        return List.of("append_history", "append_list", "merge_map", "sum_usage", "set_union");
+        return List.of("append_history", "append_list", "merge_map", "sum_usage", "set_union", "int_sum");
     }
 
     public static Channel<?, ?> buildChannel(String name, ChannelSpec spec) {
@@ -60,6 +61,14 @@ public final class BuiltInReducers {
                     name, schemaVersion, mapClass(), Object.class, mapCodec, LinkedHashMap::new, BuiltInReducers::sumUsage);
             case "set_union" -> new ReducerChannel<List<Object>, Object>(
                     name, schemaVersion, listClass(), Object.class, listCodec, List::of, BuiltInReducers::setUnion);
+            case "int_sum" -> new ReducerChannel<Integer, Object>(
+                    name,
+                    schemaVersion,
+                    Integer.class,
+                    Object.class,
+                    JacksonJsonStateCodec.defaultCodecId(Integer.class),
+                    () -> 0,
+                    BuiltInReducers::intSum);
             default -> throw new IllegalArgumentException("Unsupported reducer: " + key);
         };
     }
@@ -130,5 +139,13 @@ public final class BuiltInReducers {
             union.add(delta);
         }
         return new ArrayList<>(union);
+    }
+
+    private static Integer intSum(Integer current, Object delta) {
+        int base = current == null ? 0 : current;
+        if (delta instanceof Number num) {
+            return base + num.intValue();
+        }
+        return base;
     }
 }

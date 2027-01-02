@@ -7,29 +7,25 @@
 
 FROM python:3.12-slim-bookworm
 
-RUN set -eux; \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    set -eux; \
+    rm -f /etc/apt/apt.conf.d/docker-clean; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-        bash \
-        coreutils \
-        findutils \
-        grep \
-        sed \
         gawk \
         jq \
         bc \
         zip \
         unzip \
-        tar \
-        gzip \
         ca-certificates \
         libgomp1 \
         fonts-wqy-zenhei \
-        nodejs \
-        npm; \
-    rm -rf /var/lib/apt/lists/*
+        nodejs
 
-RUN pip install --no-cache-dir \
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -i "${PIP_INDEX_URL}" \
     numpy \
     pandas \
     scipy \

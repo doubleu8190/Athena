@@ -1,11 +1,9 @@
 package com.athena.session.service;
 
 import com.athena.session.entity.SessionEntity;
-import com.athena.session.enums.SessionOrigin;
 import com.athena.session.mapper.SessionMapper;
 import com.athena.web.DomainException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import java.util.Collection;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -58,18 +56,6 @@ public class SessionAccessService {
 
     public int setTitleIfEmpty(String ownerId, String sessionId, String title) {
         return sessionMapper.setTitleIfEmpty(ownerId, sessionId, title);
-    }
-
-    @SuppressWarnings("null")
-    public List<SessionEntity> listEvalSessionIdsByTrialIds(Collection<String> trialIds) {
-        if (trialIds == null || trialIds.isEmpty()) {
-            return List.of();
-        }
-        return sessionMapper.selectList(
-                new LambdaQueryWrapper<SessionEntity>()
-                        .select(SessionEntity::getId)
-                        .eq(SessionEntity::getOrigin, SessionOrigin.EVAL)
-                        .in(SessionEntity::getEvalTrialId, trialIds));
     }
 
     public boolean hasActiveSessionForProject(String ownerId, String projectId) {

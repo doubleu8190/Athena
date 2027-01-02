@@ -67,22 +67,6 @@ public interface DatabaseMaintenanceMapper {
         List<String> selectExpiredSoftDeletedSessionIds(
                         @Param("cutoff") Instant cutoff, @Param("limit") int limit);
 
-        @Select("SELECT s.id FROM sessions s "
-                        + "WHERE s.origin = 'eval' "
-                        + "  AND s.created_at < #{cutoff} "
-                        + "  AND (s.eval_trial_id IS NULL OR NOT EXISTS ("
-                        + "      SELECT 1 FROM eval_trials t WHERE t.id = s.eval_trial_id"
-                        + "  )) "
-                        + "  AND NOT EXISTS ("
-                        + "      SELECT 1 FROM graph_runs r "
-                        + "      WHERE r.session_id = s.id "
-                        + "        AND r.status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')"
-                        + "  ) "
-                        + "ORDER BY s.created_at ASC "
-                        + "LIMIT #{limit}")
-        List<String> selectOrphanedEvalSessionIds(
-                        @Param("cutoff") Instant cutoff, @Param("limit") int limit);
-
         @Select("<script>"
                         + "SELECT DISTINCT object_key FROM session_files "
                         + "WHERE session_id IN "

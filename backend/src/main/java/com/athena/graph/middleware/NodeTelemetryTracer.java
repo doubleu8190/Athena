@@ -13,6 +13,7 @@ import com.athena.graph.runtime.StreamMode;
 
 import org.springframework.lang.Nullable;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -66,6 +67,11 @@ public final class NodeTelemetryTracer {
                 STATUS_FALLBACK_FAILED);
     }
 
+    private static long currentEpochNanos() {
+        Instant now = Instant.now();
+        return TimeUnit.SECONDS.toNanos(now.getEpochSecond()) + now.getNano();
+    }
+
     private NodeOutcome traceInternal(
             NodeInvocation invocation,
             Supplier<NodeOutcome> action,
@@ -76,6 +82,7 @@ public final class NodeTelemetryTracer {
         String nodeId = invocation.node().id();
         GraphStreamSink sink = resolveSink(ctx);
         long startNs = System.nanoTime();
+        long startUnixNano = currentEpochNanos();
         sink.emit(
                 StreamMode.TRACE,
                 startEvent,
@@ -86,10 +93,19 @@ public final class NodeTelemetryTracer {
 
         try {
             NodeOutcome outcome = action.get();
-            long durationMs = elapsedMs(startNs);
+            long elapsedNs = Math.max(0L, System.nanoTime() - startNs);
+            long durationMs = TimeUnit.NANOSECONDS.toMillis(elapsedNs);
             boolean interrupted = outcome instanceof InterruptSignal;
             String status = interrupted ? STATUS_INTERRUPTED : successStatus;
-            recordMetric(ctx, new StepOutcome(nodeId, durationMs, status, null));
+            recordMetric(
+                    ctx,
+                    new StepOutcome(
+                            nodeId,
+                            durationMs,
+                            status,
+                            null,
+                            startUnixNano,
+                            startUnixNano + elapsedNs));
             String event = interrupted ? EVENT_NODE_INTERRUPTED : EVENT_NODE_COMPLETED;
             sink.emit(
                     StreamMode.TRACE,
@@ -100,24 +116,43 @@ public final class NodeTelemetryTracer {
                     Map.of(KEY_DURATION_MS, durationMs, KEY_STATUS, status));
             return outcome;
         } catch (GraphShutdownException e) {
+            long elapsedNs = Math.max(0L, System.nanoTime() - startNs);
             StepOutcome stepOutcome =
                     new StepOutcome(
-                            nodeId, elapsedMs(startNs), STATUS_INTERRUPTED, ERROR_WORKER_SHUTDOWN);
+                            nodeId,
+                            TimeUnit.NANOSECONDS.toMillis(elapsedNs),
+                            STATUS_INTERRUPTED,
+                            ERROR_WORKER_SHUTDOWN,
+                            startUnixNano,
+                            startUnixNano + elapsedNs);
             recordMetric(ctx, stepOutcome);
             emitTerminalWithError(sink, ctx, EVENT_NODE_INTERRUPTED, stepOutcome);
             throw e;
         } catch (GraphCancelledException e) {
+            long elapsedNs = Math.max(0L, System.nanoTime() - startNs);
             StepOutcome stepOutcome =
                     new StepOutcome(
-                            nodeId, elapsedMs(startNs), STATUS_CANCELLED, ERROR_RUN_CANCELLED);
+                            nodeId,
+                            TimeUnit.NANOSECONDS.toMillis(elapsedNs),
+                            STATUS_CANCELLED,
+                            ERROR_RUN_CANCELLED,
+                            startUnixNano,
+                            startUnixNano + elapsedNs);
             recordMetric(ctx, stepOutcome);
             emitTerminalWithError(sink, ctx, EVENT_NODE_FAILED, stepOutcome);
             throw e;
         } catch (RuntimeException e) {
+            long elapsedNs = Math.max(0L, System.nanoTime() - startNs);
             String errorCode =
                     e instanceof GraphExecutionException gee ? gee.errorCode() : ERROR_NODE_FAILED;
             StepOutcome stepOutcome =
-                    new StepOutcome(nodeId, elapsedMs(startNs), failureStatus, errorCode);
+                    new StepOutcome(
+                            nodeId,
+                            TimeUnit.NANOSECONDS.toMillis(elapsedNs),
+                            failureStatus,
+                            errorCode,
+                            startUnixNano,
+                            startUnixNano + elapsedNs);
             recordMetric(ctx, stepOutcome);
             emitTerminalWithError(sink, ctx, EVENT_NODE_FAILED, stepOutcome);
             throw e;
@@ -159,7 +194,9 @@ public final class NodeTelemetryTracer {
                         usage.outputTokens(),
                         outcome.status(),
                         outcome.errorCode(),
-                        usage.reasoningText()));
+                        usage.reasoningText(),
+                        outcome.startTimeUnixNano(),
+                        outcome.endTimeUnixNano()));
     }
 
     private GraphStreamSink resolveSink(NodeContext ctx) {
@@ -171,10 +208,11 @@ public final class NodeTelemetryTracer {
                 .orElse(GraphStreamSink.NOOP);
     }
 
-    private static long elapsedMs(long startNs) {
-        return Math.max(0L, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs));
-    }
-
     private record StepOutcome(
-            String nodeId, long durationMs, String status, @Nullable String errorCode) {}
+            String nodeId,
+            long durationMs,
+            String status,
+            @Nullable String errorCode,
+            long startTimeUnixNano,
+            long endTimeUnixNano) {}
 }

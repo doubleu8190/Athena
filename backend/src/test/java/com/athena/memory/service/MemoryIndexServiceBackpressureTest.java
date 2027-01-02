@@ -108,8 +108,8 @@ class MemoryIndexServiceBackpressureTest {
                     Timestamp ts = Timestamp.from(now);
                     pg.jdbc().update(
                             "INSERT INTO user_memories (id, user_id, scope, category, pinned, content,"
-                                    + " source, eval_trial_id, created_at, updated_at)"
-                                    + " VALUES (?, 'u1', 'personal', 'fact', false, ?, 'manual', NULL, ?, ?)",
+                                    + " source, created_at, updated_at)"
+                                    + " VALUES (?, 'u1', 'personal', 'fact', false, ?, 'manual', ?, ?)",
                             "umem_3",
                             "任务3",
                             ts,

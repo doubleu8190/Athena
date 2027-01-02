@@ -9,3 +9,6 @@ test-results
 .env.*
 !.env.example
 .DS_Store
+e2e
+playwright*.config.ts
+README.md

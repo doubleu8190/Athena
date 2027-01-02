@@ -6,11 +6,10 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonValue;
 
 /**
- * 会话与运行任务来源枚举：真实用户对话或评测隔离运行。
+ * 会话与运行任务来源枚举。
  */
 public enum SessionOrigin implements CodedEnum {
-    USER("user"),
-    EVAL("eval");
+    USER("user");
 
     @EnumValue
     private final String value;

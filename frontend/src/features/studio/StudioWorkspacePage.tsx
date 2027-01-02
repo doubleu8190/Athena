@@ -44,8 +44,6 @@ import {
   useStudioRuns,
   useStudioTraceSnapshot,
 } from "./hooks";
-import { CheckpointImportDrawer } from "../evals/CheckpointImportDrawer";
-import { ForkReplayWizardModal } from "../evals/ForkReplayWizardModal";
 import { BranchCompareSplitView } from "./timetravel/BranchCompareSplitView";
 import { CheckpointTreePanel } from "./timetravel/CheckpointTreePanel";
 import { ForkInjectModal } from "./timetravel/ForkInjectModal";
@@ -83,8 +81,6 @@ export function StudioWorkspacePage() {
   const [showTestRunDialog, setShowTestRunDialog] = useState(false);
   const [showApplyTemplateModal, setShowApplyTemplateModal] = useState(false);
   const [applyTemplateId, setApplyTemplateId] = useState("");
-  const [showEvalImportModal, setShowEvalImportModal] = useState(false);
-  const [showEvalAbModal, setShowEvalAbModal] = useState(false);
 
   const traceStream = useRunTraceStream(activeRunId);
   const { data: traceSnapshot } = useStudioTraceSnapshot(activeRunId);
@@ -516,15 +512,7 @@ export function StudioWorkspacePage() {
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-[260px_1fr]">
             <CheckpointTreePanel
               checkpoints={traceSnapshot?.checkpoints ?? []}
-              onExportToEval={(ck) => {
-                setSelectedCheckpoint(ck);
-                setShowEvalImportModal(true);
-              }}
               onSelect={setSelectedCheckpoint}
-              onStartAbEval={(ck) => {
-                setSelectedCheckpoint(ck);
-                setShowEvalAbModal(true);
-              }}
               selectedId={selectedCheckpoint?.checkpoint_id ?? null}
             />
             <StateDiffViewer diff={checkpointDiff ?? null} loading={diffLoading} />
@@ -628,31 +616,6 @@ export function StudioWorkspacePage() {
           }}
           threadId={traceSnapshot.thread_id}
         />
-      )}
-
-      {selectedCheckpoint && traceSnapshot?.thread_id && (
-        <>
-          <CheckpointImportDrawer
-            defaultCheckpointId={selectedCheckpoint.checkpoint_id}
-            defaultCheckpointNs={selectedCheckpoint.checkpoint_ns}
-            defaultThreadId={traceSnapshot.thread_id}
-            onImported={(snap) => {
-              toast.success(`已导出 Eval 快照 ${snap.id}`);
-            }}
-            onOpenChange={setShowEvalImportModal}
-            open={showEvalImportModal}
-          />
-          <ForkReplayWizardModal
-            defaultCheckpointId={selectedCheckpoint.checkpoint_id}
-            defaultGraphVersionId={traceSnapshot.graph_version_id ?? ""}
-            defaultThreadId={traceSnapshot.thread_id}
-            onCreated={(exp) => {
-              toast.success(`已启动 A/B 分叉评测 ${exp.id}`);
-            }}
-            onOpenChange={setShowEvalAbModal}
-            open={showEvalAbModal}
-          />
-        </>
       )}
     </div>
   );

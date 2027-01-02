@@ -13,6 +13,7 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -50,6 +51,24 @@ public class GraphVersionResolver {
 
     public Optional<CompiledGraph> resolveByVersionId(String graphVersionId) {
         return resolveInternal(graphVersionId, false);
+    }
+
+    /**
+     * 根据图版本 ID 解析其所属图定义的 {@code slug}。
+     *
+     * @param graphVersionId 图版本 ID；为空或空白时直接返回空
+     * @return 对应的图定义 {@code slug}；版本不存在、规范缺失或未配置 {@code slug} 时返回 {@link Optional#empty()}
+     */
+    public Optional<String> resolveGraphSlugByVersionId(@Nullable String graphVersionId) {
+        if (graphVersionId == null || graphVersionId.isBlank()) {
+            return Optional.empty();
+        }
+        GraphVersionEntity entity = graphVersionMapper.selectById(graphVersionId.trim());
+        if (entity == null || entity.getSpec() == null || entity.getSpec().slug() == null) {
+            return Optional.empty();
+        }
+        String slug = entity.getSpec().slug().trim();
+        return slug.isEmpty() ? Optional.empty() : Optional.of(slug);
     }
 
     private Optional<CompiledGraph> resolveInternal(String graphVersionOrSlug, boolean allowSlugFallback) {

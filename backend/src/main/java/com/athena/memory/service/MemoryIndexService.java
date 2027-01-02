@@ -58,7 +58,6 @@ public class MemoryIndexService {
     private static final long AWAIT_WRITES_POLL_MS = 10L;
 
     private static final String COLUMN_ID = "id";
-    private static final String COLUMN_EVAL_TRIAL_ID = "eval_trial_id";
     private static final String DEFAULT_SCOPE = "personal";
     private static final String DEFAULT_CATEGORY = "fact";
 
@@ -407,8 +406,7 @@ public class MemoryIndexService {
     private void replayReindexBatch(UserMemoryMapper memoryMapper, List<String> batch) {
         List<UserMemoryEntity> existing = memoryMapper.selectList(
                 new QueryWrapper<UserMemoryEntity>()
-                        .in(COLUMN_ID, batch)
-                        .isNull(COLUMN_EVAL_TRIAL_ID));
+                        .in(COLUMN_ID, batch));
         Set<String> foundIds = new HashSet<>();
         if (existing != null) {
             for (UserMemoryEntity entity : existing) {

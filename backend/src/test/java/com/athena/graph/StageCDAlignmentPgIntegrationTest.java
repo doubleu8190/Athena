@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.common.policy.ApprovalOverrideRule;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.common.policy.ToolAccessQuery;
@@ -24,9 +23,6 @@ import com.athena.conversation.context.EpisodeSummarizer;
 import com.athena.conversation.context.WorkingContextView;
 import com.athena.conversation.context.WorkingStateLedger;
 import com.athena.conversation.projection.PostgresCqrsProjector;
-import com.athena.eval.model.EvalRunModels.ExecutionOverrides;
-import com.athena.eval.model.EvalRunModels.IsolatedEnvironmentConfig;
-import com.athena.eval.worker.EvalExecutionOverrides;
 import com.athena.graph.artifact.GraphArtifactStore;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
 import com.athena.graph.checkpoint.enums.GraphRunTriggerType;
@@ -485,39 +481,6 @@ class StageCDAlignmentPgIntegrationTest {
         assertNotNull(defaultPipeline.telemetryTracer());
         assertEquals(2, defaultPipeline.retryExecutor().maxRetries());
         assertEquals(200L, defaultPipeline.retryExecutor().initialBackoffMillis());
-
-        ExecutionOverrides isolated =
-                new ExecutionOverrides(
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        EvalToolExecutionMode.ISOLATED_LIVE,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        null,
-                        new IsolatedEnvironmentConfig(
-                                "eval_isolated_01",
-                                "http://127.0.0.1:18080",
-                                "tok",
-                                Map.of("srv_payroll", "http://127.0.0.1:19090/mcp")));
-        EvalExecutionOverrides.validate(isolated);
-        Map<String, Object> routing = EvalExecutionOverrides.resolveRuntimeRouting(isolated);
-        assertEquals("ISOLATED_LIVE", routing.get("eval_tool_execution_mode"));
-        assertEquals("eval_isolated_01", routing.get("eval_isolated_db_schema"));
 
         GraphPostgresTestSupport.withIsolatedSchema(
                 "stage_cd_cqrs",

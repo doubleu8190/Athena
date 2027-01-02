@@ -78,13 +78,4 @@ public interface WorkflowCommandFacade {
      */
     Optional<GraphRunEntity> claimRunById(
             String runId, String workerId, int leaseSeconds);
-
-    /**
-     * 终止指定评测试验下所有未完成的图运行。
-     *
-     * @param evalTrialId 评测试验标识。
-     * @param errorCode   终止错误码。
-     * @return 终止的运行记录数量。
-     */
-    int terminateUnfinishedByEvalTrialId(String evalTrialId, String errorCode);
 }

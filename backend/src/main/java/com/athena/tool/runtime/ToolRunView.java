@@ -18,7 +18,6 @@ public record ToolRunView(
         Set<String> selectedSkillIds,
         List<String> inputFileIds,
         List<String> knowledgeBaseIds,
-        String evalTrialId,
         CapabilityPolicy capabilityPolicy) {
 
     public ToolRunView {
@@ -36,8 +35,7 @@ public record ToolRunView(
             Set<String> allowedToolIds,
             Set<String> selectedSkillIds,
             List<String> inputFileIds,
-            List<String> knowledgeBaseIds,
-            String evalTrialId) {
+            List<String> knowledgeBaseIds) {
         this(
                 ownerId,
                 sessionId,
@@ -46,7 +44,6 @@ public record ToolRunView(
                 selectedSkillIds,
                 inputFileIds,
                 knowledgeBaseIds,
-                evalTrialId,
                 null);
     }
 

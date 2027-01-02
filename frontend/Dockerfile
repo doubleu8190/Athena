@@ -9,7 +9,7 @@ WORKDIR /app
 
 # 先拷贝依赖清单以充分利用 Docker 构建缓存
 COPY package*.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci
 
 # 拷贝源码并执行类型检查与 Vite 生产构建
 COPY . ./

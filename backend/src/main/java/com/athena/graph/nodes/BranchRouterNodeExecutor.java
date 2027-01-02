@@ -1,6 +1,8 @@
 package com.athena.graph.nodes;
 
 import com.athena.graph.core.Command;
+import com.athena.graph.core.GraphCancelledException;
+import com.athena.graph.core.GraphShutdownException;
 import com.athena.graph.core.GraphScope;
 import com.athena.graph.core.NodeAction;
 import com.athena.graph.core.NodeContext;
@@ -12,8 +14,12 @@ import com.athena.graph.runtime.StreamMode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public final class BranchRouterNodeExecutor {
+
+    private static final Logger log = LoggerFactory.getLogger(BranchRouterNodeExecutor.class);
 
     private BranchRouterNodeExecutor() {
     }
@@ -48,7 +54,22 @@ public final class BranchRouterNodeExecutor {
             if (expr.isEmpty() || target.isEmpty()) {
                 continue;
             }
-            if (celEngine.evalBoolean(expr, stateSnapshot, input, meta)) {
+            boolean matched;
+            try {
+                matched = celEngine.evalBoolean(expr, stateSnapshot, input, meta);
+            } catch (GraphCancelledException | GraphShutdownException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                log.warn(
+                        "branch_router_case_eval_failed run_id={} node_id={} case_id={} err_type={}",
+                        ctx.runId(),
+                        nodeId,
+                        caseId,
+                        e.getClass().getSimpleName(),
+                        e);
+                continue;
+            }
+            if (matched) {
                 emitRouteTrace(ctx, nodeId, caseId, expr, target);
                 return new Command(Map.of(), target, GraphScope.CURRENT);
             }

@@ -27,8 +27,6 @@ public class SpringGraphReferenceLookup implements GraphReferenceLookup {
 
     static {
         Set<String> tools = new LinkedHashSet<>(AthenaToolPolicies.MAIN_AGENT_BASE_TOOLS);
-        tools.add("builtin_knowledge_search");
-        tools.add("knowledge_search");
         tools.add("builtin_sandbox_execute");
         tools.add("sandbox_execute");
         tools.add("builtin_skill_load");

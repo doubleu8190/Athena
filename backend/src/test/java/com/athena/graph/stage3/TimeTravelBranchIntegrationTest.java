@@ -94,10 +94,79 @@ class TimeTravelBranchIntegrationTest {
                             true,
                             Map.of("user_text", "修改后的问题"),
                             true,
-                            null,
+                            
                             Map.of()));
             assertNotNull(edited.runId());
             assertEquals(edited.branchId(), edited.activeBranchId());
+
+            // 验证普通用户携带 overridePromptVersionId 被拒绝（403 time_travel_patch_forbidden）
+            var ex =
+                    org.junit.jupiter.api.Assertions.assertThrows(
+                            com.athena.web.DomainException.class,
+                            () ->
+                                    ctx.timeTravelService()
+                                            .forkAndResume(
+                                                    owner,
+                                                    false,
+                                                    new ForkRequest(
+                                                            threadId,
+                                                            "ckpt_runs_1",
+                                                            mainBranchId,
+                                                            "prompt-override-denied",
+                                                            ForkReason.USER_RETRY,
+                                                            null,
+                                                            null,
+                                                            null,
+                                                            true,
+                                                            Map.of("user_text", "hi"),
+                                                            true,
+                                                            Map.of(),
+                                                            "",
+                                                            "spv_draft_1",
+                                                            false)));
+            assertEquals(org.springframework.http.HttpStatus.FORBIDDEN, ex.getStatus());
+            assertEquals("time_travel_patch_forbidden", ex.getCode());
+
+            // 验证含首尾空白的 checkpointNs 会被 trim 后写入 triggerPayload（不再被原始值覆盖）
+            CheckpointEntity ckptWs = new CheckpointEntity();
+            ckptWs.setThreadId(threadId);
+            ckptWs.setCheckpointNs("   ");
+            ckptWs.setCheckpointId("ckpt_runs_ws");
+            ckptWs.setGraphVersionId("gv_athena_conversation_v1");
+            ckptWs.setRunId("run_main_1");
+            ckptWs.setSuperstep(2);
+            ckptWs.setStatus(CheckpointStatus.COMMITTED);
+            ckptWs.setChannelVersions(Map.of());
+            ckptWs.setVersionsSeen(Map.of());
+            ckptWs.setNextFrontier(NextFrontier.empty());
+            ckptWs.setMetadata(Map.of());
+            ckptWs.setCreatedAt(now);
+            ctx.checkpointMapper().insert(ckptWs);
+            ForkResult trimmedFork =
+                    ctx.timeTravelService()
+                            .forkAndResume(
+                                    owner,
+                                    true,
+                                    new ForkRequest(
+                                            threadId,
+                                            "ckpt_runs_ws",
+                                            mainBranchId,
+                                            "admin-trim-ns",
+                                            ForkReason.USER_RETRY,
+                                            null,
+                                            null,
+                                            null,
+                                            true,
+                                            Map.of("user_text", "hi"),
+                                            false,
+                                            Map.of(),
+                                            "   ",
+                                            null,
+                                            false));
+            assertNotNull(trimmedFork.runId());
+            var savedRun = ctx.graphRunMapper().selectById(trimmedFork.runId());
+            org.junit.jupiter.api.Assertions.assertNull(
+                    savedRun.getTriggerPayload().get("checkpoint_ns"));
 
             GraphRunEntity forkedRun = ctx.graphRunMapper().selectById(edited.runId());
             assertNotNull(forkedRun);
@@ -193,7 +262,7 @@ class TimeTravelBranchIntegrationTest {
                             new ForkRequest(
                                     threadId, "ckpt_1", mainBranchId, "bad", ForkReason.ADMIN_DEBUG,
                                     Map.of("working_context", Map.of("summary", "patched")),
-                                    null, null, false, null, false, null, Map.of())));
+                                    null, null, false, null, false, Map.of())));
             assertEquals(HttpStatus.FORBIDDEN, denied.getStatus());
 
             // 管理员带 statePatch 分叉，原分支 working_context 不受影响
@@ -203,7 +272,7 @@ class TimeTravelBranchIntegrationTest {
                     new ForkRequest(
                             threadId, "ckpt_1", mainBranchId, "patch-branch", ForkReason.ADMIN_DEBUG,
                             Map.of("working_context", Map.of("summary", "branch_b_v2")),
-                            null, null, false, null, true, null, Map.of()));
+                            null, null, false, null, true, Map.of()));
             assertEquals(2L, forked.forkAfterSequence());
             assertNotEquals("ckpt_1", forked.headCheckpointId());
             assertEquals(forked.branchId(), forked.activeBranchId());

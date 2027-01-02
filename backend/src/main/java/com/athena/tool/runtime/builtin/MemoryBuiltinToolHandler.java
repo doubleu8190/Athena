@@ -92,7 +92,7 @@ public class MemoryBuiltinToolHandler implements BuiltinToolHandler {
         return runMemoryOp("记忆服务暂时不可用，未保存该条记忆。", () -> {
             SaveMemoryOutcome outcome = memoryService.saveMemory(
                     context.ownerId(), content, scope, context.projectId(), category, pinned,
-                    UserMemorySource.CHAT_EXPLICIT, context.chatSessionId(), context.evalTrialId());
+                    UserMemorySource.CHAT_EXPLICIT, context.chatSessionId());
             Map<String, Object> memoryPayload = toMemoryDataMap(outcome.memory());
             memoryPayload.put("save_status", outcome.status().value());
             String summary = outcome.status() == SaveMemoryStatus.UNCHANGED
@@ -115,7 +115,7 @@ public class MemoryBuiltinToolHandler implements BuiltinToolHandler {
         return runMemoryOp("记忆检索服务暂时不可用。", () -> {
             SearchMemoriesOutcome outcome = memoryService.searchMemories(
                     context.ownerId(), context.projectId(), query, scope, category, null,
-                    limit, MemoryModels.TOOL_SEARCH_TIMEOUT_MS, true, context.evalTrialId());
+                    limit, MemoryModels.TOOL_SEARCH_TIMEOUT_MS, true);
             List<Map<String, Object>> items = outcome.items().stream()
                     .map(MemoryBuiltinToolHandler::toMemoryDataMap)
                     .toList();
@@ -144,7 +144,7 @@ public class MemoryBuiltinToolHandler implements BuiltinToolHandler {
         Boolean pinned = optionalBoolean(arguments, "pinned", null);
         return runMemoryOp("记忆更新暂时不可用。", () -> {
             UserMemoryResponse updated = memoryService.updateMemoryInContext(
-                    context.ownerId(), context.projectId(), context.evalTrialId(),
+                    context.ownerId(), context.projectId(),
                     memoryId.trim(), content, category, pinned);
             return okResult("memory_updated", "已更新指定记忆。", toMemoryDataMap(updated));
         });
@@ -162,14 +162,14 @@ public class MemoryBuiltinToolHandler implements BuiltinToolHandler {
         String normalizedMemoryId = memoryId.trim();
         return runMemoryOp("记忆删除暂时不可用。", () -> {
             memoryService.deleteMemoryInContext(
-                    context.ownerId(), context.projectId(), context.evalTrialId(), normalizedMemoryId);
+                    context.ownerId(), context.projectId(), normalizedMemoryId);
             return okResult("memory_deleted", "已删除指定记忆。",
                     Map.of("memory_id", normalizedMemoryId, "deleted", true));
         });
     }
 
     private boolean isMemoryDisabledForContext(BuiltinExecutionContext context) {
-        return context.evalTrialId() == null && !memoryService.isMemoryEnabled(context.ownerId());
+        return !memoryService.isMemoryEnabled(context.ownerId());
     }
 
     private static ToolExecutionResult runMemoryOp(

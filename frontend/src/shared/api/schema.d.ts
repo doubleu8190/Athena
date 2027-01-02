@@ -4232,6 +4232,12 @@ export interface components {
              * @default true
              */
             enabled?: boolean;
+            /** Execution Mode */
+            execution_mode?: ("REACT" | "DECLARATIVE_GRAPH") | null;
+            /** Graph Slug */
+            graph_slug?: string | null;
+            /** Graph Version Id */
+            graph_version_id?: string | null;
             /** Max Llm Requests */
             max_llm_requests?: number | null;
             /** Model Profile Id */
@@ -4295,8 +4301,16 @@ export interface components {
             description: string;
             /** Enabled */
             enabled: boolean;
+            /** Execution Mode */
+            execution_mode?: "REACT" | "DECLARATIVE_GRAPH";
+            /** Graph Slug */
+            graph_slug?: string | null;
+            /** Graph Version Id */
+            graph_version_id?: string | null;
             /** Id */
             id: string;
+            /** Is Builtin */
+            is_builtin?: boolean;
             /** Max Llm Requests */
             max_llm_requests: number | null;
             /** Model Profile Id */
@@ -4335,6 +4349,12 @@ export interface components {
             allowed_tool_ids?: string[] | null;
             /** Description */
             description?: string | null;
+            /** Execution Mode */
+            execution_mode?: ("REACT" | "DECLARATIVE_GRAPH") | null;
+            /** Graph Slug */
+            graph_slug?: string | null;
+            /** Graph Version Id */
+            graph_version_id?: string | null;
             /** Max Llm Requests */
             max_llm_requests?: number | null;
             /** Model Profile Id */

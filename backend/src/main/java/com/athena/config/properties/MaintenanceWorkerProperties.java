@@ -11,7 +11,6 @@ public record MaintenanceWorkerProperties(
         @DefaultValue("30") int authSessionRetentionDays,
         @DefaultValue("7") int idempotencyRetentionDays,
         @DefaultValue("30") int softDeletedSessionRetentionDays,
-        @DefaultValue("24") int orphanEvalSessionRetentionHours,
         @DefaultValue("true") boolean memoryReconcileEnabled,
         @DefaultValue("200") int memoryReconcilePageSize,
         @DefaultValue("50") int memoryReconcileMaxPages) {
@@ -23,12 +22,11 @@ public record MaintenanceWorkerProperties(
         authSessionRetentionDays = Math.max(1, authSessionRetentionDays);
         idempotencyRetentionDays = Math.max(1, idempotencyRetentionDays);
         softDeletedSessionRetentionDays = Math.max(1, softDeletedSessionRetentionDays);
-        orphanEvalSessionRetentionHours = Math.max(1, orphanEvalSessionRetentionHours);
         memoryReconcilePageSize = Math.max(10, memoryReconcilePageSize);
         memoryReconcileMaxPages = Math.max(1, memoryReconcileMaxPages);
     }
 
     public static MaintenanceWorkerProperties defaults() {
-        return new MaintenanceWorkerProperties(60L, 3600L, 50, 30, 7, 30, 24, true, 200, 50);
+        return new MaintenanceWorkerProperties(60L, 3600L, 50, 30, 7, 30, true, 200, 50);
     }
 }

@@ -117,6 +117,13 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
     "系统提示词初始化配置不可用，请联系部署管理员检查数据库。",
   system_prompt_page_invalid: "提示词历史分页参数无效。",
   subagent_not_found: "目标 Subagent 不存在或已被删除。",
+  subagent_builtin_delete_forbidden: "内置 Subagent 不允许删除。",
+  subagent_builtin_slug_immutable: "内置 Subagent 不允许修改 Slug。",
+  subagent_graph_ref_required:
+    "声明式图模式必须指定绑定图标识（graph_slug）或图版本 ID。",
+  subagent_graph_not_found: "绑定的声明式图或图版本不存在，请核对后重试。",
+  subagent_graph_ref_mismatch:
+    "指定的图版本 ID 与图标识（graph_slug）不属于同一图定义，请核对后重试。",
   subagent_slug_conflict: "该 Slug 已被其他启用或停用中的 Subagent 占用，请更换。",
   subagent_slug_reserved: "该 Slug 属于系统保留字，请更换其他标识。",
   subagent_version_conflict:
@@ -128,28 +135,7 @@ const ADMIN_ERROR_COPY: Record<string, string> = {
   subagent_validation_error:
     "Subagent 配置参数不符合要求，请检查 Slug、长度及预算超时范围。",
   subagent_invalid: "Subagent 请求参数无效，请检查后重试。",
-  eval_trial_not_found: "目标评测 Trial 不存在或已被清理。",
-  eval_trial_not_terminal: "该 Trial 尚未执行完成，暂不可提交人工复核。",
-  eval_human_review_invalid: "人工复核参数无效，请检查通过状态、分值（0~1）与评语长度。",
-  eval_trial_filter_invalid: "Trial 筛选条件无效。",
-  eval_execution_overrides_invalid:
-    "评测执行覆写参数无效，请检查模型参数、能力列表与检索阈值范围。",
-  eval_tool_execution_blocked:
-    "评测工具执行策略禁止真实调用未 Mock 的外部 MCP 工具。",
   session_not_found: "目标线上会话不存在或已被删除。",
-  eval_session_origin_invalid: "不能从评测隔离会话导入，请选择真实线上会话。",
-  eval_session_empty: "该会话不包含可用的用户输入消息，无法生成用例。",
-  eval_session_import_invalid: "会话导入参数无效，请检查会话 ID。",
-  eval_case_key_exists: "该 Case Key 在当前评测集中已存在，请更换后重试。",
-  eval_dataset_invalid:
-    "评测集名称需为 1-200 个字符，Slug 需为 2-127 位小写字母、数字、下划线或连字符，并以字母或数字开头。",
-  eval_dataset_slug_invalid:
-    "Slug 需为 2-127 位小写字母、数字、下划线或连字符，并以字母或数字开头。",
-  eval_dataset_slug_exists: "该 Slug 已被其他评测集使用，请更换后重试。",
-  eval_dataset_not_found: "目标评测集不存在或已被删除。",
-  eval_dataset_id_invalid: "评测集标识无效。",
-  eval_report_days_invalid: "报表统计天数必须在 1 到 365 之间。",
-  eval_report_format_invalid: "不支持的导出报告格式。",
   resource_not_found: "目标资源不存在或已被删除。",
   http_error: "服务器拒绝了本次管理请求，请稍后重试。",
 };

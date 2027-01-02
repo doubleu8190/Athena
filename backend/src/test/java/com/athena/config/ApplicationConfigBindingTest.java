@@ -7,12 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.common.enums.SandboxMode;
 import com.athena.config.properties.EmbeddingProperties;
-import com.athena.config.properties.EvalProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.OcrProperties;
+import com.athena.config.properties.OtlpTracingProperties;
+import com.athena.config.properties.RagExecutionProperties;
 import com.athena.config.properties.RedisProperties;
 import com.athena.config.properties.RerankProperties;
 import com.athena.config.properties.RunWorkerProperties;
@@ -67,7 +68,8 @@ class ApplicationConfigBindingTest {
         GuardrailsProperties guardrails = bindOrDefault(binder, "athena.guardrails", GuardrailsProperties.class, GuardrailsProperties.defaults());
         HttpClientProperties httpClient = bindOrDefault(binder, "athena.http-client", HttpClientProperties.class, HttpClientProperties.defaults());
         SecurityProperties security = bindOrDefault(binder, "athena.security", SecurityProperties.class, SecurityProperties.defaults());
-        EvalProperties eval = bindOrDefault(binder, "athena.eval", EvalProperties.class, EvalProperties.defaults());
+        OtlpTracingProperties otlp = bindOrDefault(binder, "athena.observability.otlp", OtlpTracingProperties.class, OtlpTracingProperties.defaults());
+        RagExecutionProperties rag = bindOrDefault(binder, "athena.rag", RagExecutionProperties.class, TestProperties.ragExecution());
 
         assertEquals("development", props.getEnv());
         assertFalse(props.isCookieSecure());
@@ -88,6 +90,8 @@ class ApplicationConfigBindingTest {
         assertEquals(1024, embedding.dimensions());
         assertEquals("http://127.0.0.1:11436/v1", rerank.baseUrl());
         assertEquals("qllama/bge-reranker-v2-m3", rerank.model());
+        assertEquals(0.82, rerank.minScore());
+        assertEquals(RerankProperties.ScoreNormalization.SIGMOID, rerank.scoreNormalization());
         assertEquals("http://127.0.0.1:8095", ocr.baseUrl());
         assertTrue(ocr.apiKey() != null && !ocr.apiKey().isBlank());
         assertEquals(120.0, ocr.timeoutSeconds());
@@ -105,10 +109,15 @@ class ApplicationConfigBindingTest {
         assertEquals(IdentitySpoofingPolicy.OVERRIDE, security.identitySpoofingPolicy());
         assertEquals("employee_no", security.identityBoundParams().get("operator_id"));
         assertEquals("employee_no", security.identityBoundParams().get("operator_no"));
-        assertEquals(1500L, eval.pollIntervalMs());
-        assertEquals(30000L, eval.reclaimIntervalMs());
-        assertEquals(60, eval.trialLeaseSeconds());
-        assertEquals(10000L, eval.leaseRenewIntervalMs());
+        assertFalse(otlp.enabled());
+        assertEquals("http://localhost:3000/api/public/otel/v1/traces", otlp.endpoint());
+        assertEquals("athena-backend", otlp.serviceName());
+        assertEquals(3000, otlp.timeoutMs());
+        assertEquals(64, otlp.maxInFlightExports());
+        assertEquals(120L, rag.executionTimeoutSeconds());
+        assertEquals(16, rag.maxConcurrentExecutions());
+        assertEquals(30L, rag.recallTimeoutSeconds());
+        assertEquals(64, rag.maxConcurrentRecallTasks());
         assertEquals("INFO", env.getProperty("logging.level.com.athena"));
     }
 
@@ -151,12 +160,23 @@ class ApplicationConfigBindingTest {
                                 Map.entry("ATHENA_RERANK_MODEL", "BAAI/bge-reranker-v2-m3"),
                                 Map.entry("ATHENA_RERANK_CANDIDATE_LIMIT", "40"),
                                 Map.entry("ATHENA_RERANK_MIN_SCORE", "0.25"),
+                                Map.entry("ATHENA_RERANK_SCORE_NORMALIZATION", "none"),
                                 Map.entry("ATHENA_RERANK_TIMEOUT_SECONDS", "12.5"),
                                 Map.entry("ATHENA_RERANK_MAX_RETRIES", "2"),
                                 Map.entry("ATHENA_HTTP_CLIENT_MAX_REQUESTS", "256"),
                                 Map.entry("ATHENA_HTTP_CLIENT_MAX_REQUESTS_PER_HOST", "96"),
                                 Map.entry("ATHENA_HTTP_CLIENT_CONNECT_TIMEOUT_SECONDS", "20"),
                                 Map.entry("ATHENA_HTTP_CLIENT_RETRY_ON_CONNECTION_FAILURE", "false"),
+                                Map.entry("ATHENA_OTLP_ENABLED", "true"),
+                                Map.entry("ATHENA_OTLP_ENDPOINT", "http://otel.internal:4318/v1/traces"),
+                                Map.entry("ATHENA_OTLP_AUTHORIZATION_HEADER", "Bearer otlp-key"),
+                                Map.entry("ATHENA_OTLP_SERVICE_NAME", "athena-prod"),
+                                Map.entry("ATHENA_OTLP_TIMEOUT_MS", "5000"),
+                                Map.entry("ATHENA_OTLP_MAX_IN_FLIGHT_EXPORTS", "128"),
+                                Map.entry("ATHENA_RAG_EXECUTION_TIMEOUT_SECONDS", "90"),
+                                Map.entry("ATHENA_RAG_MAX_CONCURRENT_EXECUTIONS", "8"),
+                                Map.entry("ATHENA_RAG_RECALL_TIMEOUT_SECONDS", "15"),
+                                Map.entry("ATHENA_RAG_MAX_CONCURRENT_RECALL_TASKS", "32"),
                                 Map.entry("ATHENA_LOG_LEVEL", "DEBUG")));
 
         assertEquals(
@@ -179,6 +199,8 @@ class ApplicationConfigBindingTest {
         SandboxProperties sandbox = binder.bind("athena.sandbox", SandboxProperties.class).get();
         RerankProperties rerank = binder.bind("athena.rerank", RerankProperties.class).get();
         HttpClientProperties httpClient = binder.bind("athena.http-client", HttpClientProperties.class).get();
+        OtlpTracingProperties otlp = binder.bind("athena.observability.otlp", OtlpTracingProperties.class).get();
+        RagExecutionProperties rag = binder.bind("athena.rag", RagExecutionProperties.class).get();
 
         assertEquals("redis://redis.internal:6379/1", redis.url());
         assertEquals("minio.internal:9000", storage.endpoint());
@@ -202,12 +224,23 @@ class ApplicationConfigBindingTest {
         assertEquals("BAAI/bge-reranker-v2-m3", rerank.model());
         assertEquals(40, rerank.candidateLimit());
         assertEquals(0.25, rerank.minScore());
+        assertEquals(RerankProperties.ScoreNormalization.NONE, rerank.scoreNormalization());
         assertEquals(12.5, rerank.timeoutSeconds());
         assertEquals(2, rerank.maxRetries());
         assertEquals(256, httpClient.maxRequests());
         assertEquals(96, httpClient.maxRequestsPerHost());
         assertEquals(20L, httpClient.connectTimeoutSeconds());
         assertFalse(httpClient.retryOnConnectionFailure());
+        assertTrue(otlp.enabled());
+        assertEquals("http://otel.internal:4318/v1/traces", otlp.endpoint());
+        assertEquals("Bearer otlp-key", otlp.authorizationHeader());
+        assertEquals("athena-prod", otlp.serviceName());
+        assertEquals(5000, otlp.timeoutMs());
+        assertEquals(128, otlp.maxInFlightExports());
+        assertEquals(90L, rag.executionTimeoutSeconds());
+        assertEquals(8, rag.maxConcurrentExecutions());
+        assertEquals(15L, rag.recallTimeoutSeconds());
+        assertEquals(32, rag.maxConcurrentRecallTasks());
         assertEquals("DEBUG", env.getProperty("logging.level.com.athena"));
     }
 

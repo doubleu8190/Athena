@@ -22,7 +22,6 @@ public class GraphRunEntity {
     private String sessionId;
     private String ownerId;
     private String origin;
-    private String evalTrialId;
     private String modelProfileId;
     private String retryOfRunId;
     @TableField(typeHandler = JsonbMapTypeHandler.class)
@@ -101,14 +100,6 @@ public class GraphRunEntity {
 
     public void setOrigin(String origin) {
         this.origin = origin;
-    }
-
-    public String getEvalTrialId() {
-        return evalTrialId;
-    }
-
-    public void setEvalTrialId(String evalTrialId) {
-        this.evalTrialId = evalTrialId;
     }
 
     public String getModelProfileId() {

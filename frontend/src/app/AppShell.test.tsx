@@ -686,9 +686,6 @@ describe("单层可折叠主应用壳层（AppShell）", () => {
     expect(
       within(adminGroup).getByRole("link", { name: "子智能体" }),
     ).toHaveAttribute("href", "/admin/subagents");
-    expect(
-      within(adminGroup).getByRole("link", { name: "评测系统" }),
-    ).toHaveAttribute("href", "/admin/evals");
 
     // 点击进入 /admin/models 后仍无 AdminSubnav 且仅 1 个 Brand。
     await user.click(

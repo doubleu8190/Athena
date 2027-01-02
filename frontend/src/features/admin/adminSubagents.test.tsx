@@ -924,4 +924,53 @@ describe("管理子智能体页", () => {
       });
     });
   });
+
+  it("声明式图内置子智能体展示徽标并隐藏删除按钮", async () => {
+    const builtinRag = makeSubagent({
+      id: "subagent_knowledge_rag",
+      slug: "knowledge_rag",
+      name: "企业知识库检索专家",
+      execution_mode: "DECLARATIVE_GRAPH",
+      graph_slug: "rag_corrective_default",
+      is_builtin: true,
+      allowed_tool_ids: [],
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/auth/me")) {
+        return jsonResponse(TEST_ADMIN);
+      }
+      if (url.pathname === "/api/v1/admin/llm/model-profiles") {
+        return jsonResponse({
+          items: [MODEL_A],
+          default_profile_id: MODEL_A.id,
+        });
+      }
+      if (url.pathname === "/api/v1/admin/subagents/available-tools") {
+        return jsonResponse(AVAILABLE_TOOLS);
+      }
+      if (url.pathname === "/api/v1/admin/subagents") {
+        return jsonResponse({
+          items: [builtinRag],
+          total: 1,
+          offset: 0,
+          limit: 10,
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderApp("/admin/subagents");
+
+    const card = (await screen.findByText("企业知识库检索专家")).closest(
+      "li",
+    ) as HTMLElement;
+    expect(within(card).getByText("内置")).toBeInTheDocument();
+    expect(within(card).getByText("声明式图：rag_corrective_default")).toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "删除子智能体：企业知识库检索专家" }),
+    ).not.toBeInTheDocument();
+  });
 });

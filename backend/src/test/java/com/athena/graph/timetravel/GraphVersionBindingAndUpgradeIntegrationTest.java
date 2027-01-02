@@ -174,7 +174,7 @@ class GraphVersionBindingAndUpgradeIntegrationTest {
                                             false,
                                             Map.of(),
                                             true,
-                                            null,
+                                            
                                             Map.of(),
                                             "",
                                             null,

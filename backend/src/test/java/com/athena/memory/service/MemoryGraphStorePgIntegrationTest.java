@@ -96,13 +96,10 @@ class MemoryGraphStorePgIntegrationTest {
 
                     SaveMemoryOutcome personal = service.saveMemory(
                             "u_owner", "偏好简明中文", "personal", null, "preference", true,
-                            UserMemorySource.MANUAL, null, null);
+                            UserMemorySource.MANUAL, null);
                     SaveMemoryOutcome project = service.saveMemory(
                             "u_owner", "Alpha 使用 Java 25", "project", "p_1", "fact", false,
-                            UserMemorySource.MANUAL, null, null);
-                    SaveMemoryOutcome evalOnly = service.saveMemory(
-                            "u_owner", "评测隔离记忆", "personal", null, "fact", false,
-                            UserMemorySource.MANUAL, null, "trial_1");
+                            UserMemorySource.MANUAL, null);
 
                     List<String> personalNs = List.of("org", "default", "users", "u_owner", "memories");
                     List<String> projectNs = List.of("org", "default", "users", "u_owner", "projects", "p_1", "memories");
@@ -114,7 +111,6 @@ class MemoryGraphStorePgIntegrationTest {
                     assertTrue(graphStore.get(personalNs, personal.memory().id(), adminAccess).isPresent());
                     assertFalse(graphStore.get(personalNs, personal.memory().id(), otherAccess).isPresent());
                     assertTrue(graphStore.get(projectNs, project.memory().id(), ownerAccess).isPresent());
-                    assertFalse(graphStore.get(personalNs, evalOnly.memory().id(), adminAccess).isPresent());
 
                     service.updateMemory("u_owner", personal.memory().id(), "偏好平实客观中文", null, null);
                     StoreItem updated = graphStore.get(personalNs, personal.memory().id(), ownerAccess).orElseThrow();

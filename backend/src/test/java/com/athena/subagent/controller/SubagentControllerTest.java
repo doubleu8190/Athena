@@ -85,7 +85,7 @@ class SubagentControllerTest {
                                                               "name": "代码审查",
                                                               "description": "审查代码",
                                                               "system_prompt": "严格检查",
-                                                              "allowed_tool_ids": ["builtin_knowledge_search", "tool_crm_1"]
+                                                              "allowed_tool_ids": ["builtin_memory_search", "tool_crm_1"]
                                                             }
                                                             """))
                                     .andExpect(status().isCreated())

@@ -117,7 +117,12 @@ class KnowledgeHttpSupportInterruptTest {
                         .timeoutSeconds(30.0)
                         .maxRetries(2)
                         .build();
-                RemoteRerankClient client = new RemoteRerankClient(props, http);
+                RemoteRerankClient client =
+                        new RemoteRerankClient(
+                                props,
+                                http,
+                                new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                                        .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
 
                 CompletableFuture<Throwable> failure = new CompletableFuture<>();
                 AtomicReference<Long> elapsedMs = new AtomicReference<>();

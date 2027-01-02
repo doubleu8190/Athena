@@ -81,10 +81,9 @@ public class MemoryRepository {
             String userId,
             String scope,
             String projectId,
-            String normalizedContent,
-            String evalTrialId) {
+            String normalizedContent) {
         return memoryMapper.selectOne(
-                buildDuplicateWrapper(userId, scope, projectId, normalizedContent, evalTrialId));
+                buildDuplicateWrapper(userId, scope, projectId, normalizedContent));
     }
 
     public void insert(UserMemoryEntity entity) {
@@ -109,9 +108,9 @@ public class MemoryRepository {
     }
 
     public List<UserMemoryEntity> findScopedRows(
-            String userId, String projectId, Boolean pinned, String evalTrialId) {
+            String userId, String projectId, Boolean pinned) {
         return memoryMapper.selectList(
-                buildScopedRowsWrapper(userId, projectId, pinned, evalTrialId));
+                buildScopedRowsWrapper(userId, projectId, pinned));
     }
 
     @SuppressWarnings("null")
@@ -119,8 +118,7 @@ public class MemoryRepository {
         return memoryMapper.selectList(
                 new LambdaQueryWrapper<UserMemoryEntity>()
                         .eq(UserMemoryEntity::getUserId, userId)
-                        .in(UserMemoryEntity::getId, ids)
-                        .isNull(UserMemoryEntity::getEvalTrialId));
+                        .in(UserMemoryEntity::getId, ids));
     }
 
     public List<UserMemoryEntity> findFallbackCandidates(
@@ -130,11 +128,10 @@ public class MemoryRepository {
             String category,
             Boolean pinnedFilter,
             String query,
-            int limit,
-            String evalTrialId) {
+            int limit) {
         return memoryMapper.selectList(
                 buildFallbackSearchWrapper(
-                        userId, projectId, effectiveScope, category, pinnedFilter, query, limit, evalTrialId));
+                        userId, projectId, effectiveScope, category, pinnedFilter, query, limit));
     }
 
     public List<UserMemoryEntity> hydrateOrderedCandidates(
@@ -173,10 +170,9 @@ public class MemoryRepository {
             String userId,
             String activeProjectId,
             boolean enforceProjectScope,
-            String evalTrialId,
             String memoryId) {
         UserMemoryEntity row = memoryMapper.selectOne(
-                buildLockRowWrapper(userId, memoryId, evalTrialId));
+                buildLockRowWrapper(userId, memoryId));
         if (row == null
                 || (enforceProjectScope && !isRowAccessibleInProject(row, activeProjectId))) {
             throw new DomainException(HttpStatus.NOT_FOUND, "user_memory_not_found");
@@ -185,10 +181,9 @@ public class MemoryRepository {
     }
 
     @SuppressWarnings("null")
-    public void ensureTotalQuota(String userId, String evalTrialId) {
+    public void ensureTotalQuota(String userId) {
         LambdaQueryWrapper<UserMemoryEntity> totalWrapper = new LambdaQueryWrapper<UserMemoryEntity>()
                 .eq(UserMemoryEntity::getUserId, userId);
-        applyTrialScope(totalWrapper, evalTrialId);
         Long totalCount = memoryMapper.selectCount(totalWrapper);
         if (totalCount != null && totalCount >= MemoryModels.MAX_MEMORIES_PER_USER) {
             throw new DomainException(HttpStatus.CONFLICT, "user_memory_limit_reached");
@@ -196,9 +191,9 @@ public class MemoryRepository {
     }
 
     public void ensurePinnedQuota(
-            String userId, String scope, String projectId, String evalTrialId) {
+            String userId, String scope, String projectId) {
         Long pinnedCount = memoryMapper.selectCount(
-                buildPinnedQuotaWrapper(userId, scope, projectId, evalTrialId));
+                buildPinnedQuotaWrapper(userId, scope, projectId));
         if (pinnedCount != null && pinnedCount >= MemoryModels.MAX_PINNED_PER_SCOPE) {
             throw new DomainException(HttpStatus.CONFLICT, "memory_pinned_limit_reached");
         }
@@ -288,7 +283,7 @@ public class MemoryRepository {
             String category,
             Boolean pinned,
             String query) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, null);
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId);
         if (scope != null) {
             wrapper.eq(UserMemoryEntity::getScope, scope);
         }
@@ -307,9 +302,8 @@ public class MemoryRepository {
             String userId,
             String scope,
             String projectId,
-            String normalizedContent,
-            String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId)
+            String normalizedContent) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId)
                 .eq(UserMemoryEntity::getScope, scope)
                 .eq(UserMemoryEntity::getContent, normalizedContent);
         applyProjectIdConstraint(wrapper, projectId);
@@ -318,8 +312,8 @@ public class MemoryRepository {
 
     @SuppressWarnings("null")
     private static LambdaQueryWrapper<UserMemoryEntity> buildPinnedQuotaWrapper(
-            String userId, String scope, String projectId, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId)
+            String userId, String scope, String projectId) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId)
                 .eq(UserMemoryEntity::getScope, scope)
                 .eq(UserMemoryEntity::getPinned, true);
         applyProjectIdConstraint(wrapper, projectId);
@@ -328,16 +322,16 @@ public class MemoryRepository {
 
     @SuppressWarnings("null")
     private static LambdaQueryWrapper<UserMemoryEntity> buildLockRowWrapper(
-            String userId, String memoryId, String evalTrialId) {
-        return baseUserWrapper(userId, evalTrialId)
+            String userId, String memoryId) {
+        return baseUserWrapper(userId)
                 .eq(UserMemoryEntity::getId, memoryId)
                 .last("FOR UPDATE");
     }
 
     @SuppressWarnings("null")
     private static LambdaQueryWrapper<UserMemoryEntity> buildScopedRowsWrapper(
-            String userId, String projectId, Boolean pinned, String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId);
+            String userId, String projectId, Boolean pinned) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId);
         if (projectId != null) {
             applyPersonalOrProjectFilter(wrapper, projectId);
         } else {
@@ -356,7 +350,7 @@ public class MemoryRepository {
             Boolean pinnedFilter,
             List<String> candidateIds) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper = buildScopedQueryWrapper(
-                userId, projectId, effectiveScope, category, pinnedFilter, null);
+                userId, projectId, effectiveScope, category, pinnedFilter);
         return wrapper.in(UserMemoryEntity::getId, candidateIds);
     }
 
@@ -368,10 +362,9 @@ public class MemoryRepository {
             String category,
             Boolean pinnedFilter,
             String query,
-            int limit,
-            String evalTrialId) {
+            int limit) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper = buildScopedQueryWrapper(
-                userId, projectId, effectiveScope, category, pinnedFilter, evalTrialId);
+                userId, projectId, effectiveScope, category, pinnedFilter);
         String trimmedQuery = query.trim();
         String[] terms = trimmedQuery.split("\\s+");
         wrapper.and(
@@ -391,10 +384,9 @@ public class MemoryRepository {
 
     @SuppressWarnings("null")
     private static LambdaQueryWrapper<UserMemoryEntity> baseUserWrapper(
-            String userId, String evalTrialId) {
+            String userId) {
         LambdaQueryWrapper<UserMemoryEntity> wrapper = new LambdaQueryWrapper<UserMemoryEntity>()
                 .eq(UserMemoryEntity::getUserId, userId);
-        applyTrialScope(wrapper, evalTrialId);
         return wrapper;
     }
 
@@ -403,9 +395,8 @@ public class MemoryRepository {
             String projectId,
             String effectiveScope,
             String category,
-            Boolean pinnedFilter,
-            String evalTrialId) {
-        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId, evalTrialId);
+            Boolean pinnedFilter) {
+        LambdaQueryWrapper<UserMemoryEntity> wrapper = baseUserWrapper(userId);
         applyScopeFilter(wrapper, projectId, effectiveScope);
         applyOptionalFilters(wrapper, category, pinnedFilter);
         return wrapper;
@@ -436,15 +427,6 @@ public class MemoryRepository {
         }
     }
 
-    @SuppressWarnings("null")
-    private static void applyTrialScope(
-            LambdaQueryWrapper<UserMemoryEntity> wrapper, String evalTrialId) {
-        if (evalTrialId == null || evalTrialId.isBlank()) {
-            wrapper.isNull(UserMemoryEntity::getEvalTrialId);
-        } else {
-            wrapper.eq(UserMemoryEntity::getEvalTrialId, evalTrialId);
-        }
-    }
 
     @SuppressWarnings("null")
     private static void applyProjectIdConstraint(

@@ -5,8 +5,7 @@ import com.baomidou.mybatisplus.annotation.EnumValue;
 public enum GraphRunTriggerType {
     USER_MESSAGE("USER_MESSAGE"),
     RESUME_INTERRUPT("RESUME_INTERRUPT"),
-    FORK_RETRY("FORK_RETRY"),
-    EVAL_REPLAY("EVAL_REPLAY");
+    FORK_RETRY("FORK_RETRY");
 
     @EnumValue
     private final String value;

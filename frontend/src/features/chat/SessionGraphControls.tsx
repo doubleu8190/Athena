@@ -34,7 +34,6 @@ import type {
 
 const FORK_REASON_LABELS: Record<string, string> = {
   ADMIN_DEBUG: "调试分叉",
-  EVAL_REPLAY: "评测回放",
   MODEL_SWITCH: "模型切换",
   ROOT: "主分支",
   USER_EDIT: "编辑分叉",

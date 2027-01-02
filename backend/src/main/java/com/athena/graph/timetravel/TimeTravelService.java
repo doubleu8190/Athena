@@ -23,6 +23,7 @@ import com.athena.graph.checkpoint.model.BlobKey;
 import com.athena.graph.checkpoint.model.NextFrontier;
 import com.athena.graph.core.GraphConstants;
 import com.athena.graph.core.JacksonJsonStateCodec;
+import com.athena.graph.declarative.LlmNodeContract;
 import com.athena.graph.projection.ConversationMessageViewMapper;
 import com.athena.graph.timetravel.TimeTravelModels.ActivateBranchResponse;
 import com.athena.graph.timetravel.TimeTravelModels.BranchMessageItem;
@@ -103,6 +104,20 @@ public class TimeTravelService {
         this.queryHandler = new BranchQueryHandler(threadBranchMapper, messageViewMapper);
     }
 
+    private static void validateForkOverrides(
+            boolean isSuperAdmin, boolean hasStatePatch, ForkRequest req) {
+        if (isSuperAdmin) {
+            return;
+        }
+        boolean hasGraphOverride =
+                req.overrideGraphVersionId() != null && !req.overrideGraphVersionId().isBlank();
+        boolean hasPromptOverride =
+                req.overridePromptVersionId() != null && !req.overridePromptVersionId().isBlank();
+        if (hasStatePatch || hasGraphOverride || hasPromptOverride) {
+            throw new DomainException(HttpStatus.FORBIDDEN, "time_travel_patch_forbidden");
+        }
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public ForkResult forkAndResume(String actorId, boolean isSuperAdmin, ForkRequest req) {
         if (req == null || req.threadId() == null || req.threadId().isBlank()) {
@@ -110,10 +125,7 @@ public class TimeTravelService {
         }
         ThreadEntity thread = requireVisibleThread(req.threadId(), actorId, isSuperAdmin);
         boolean hasStatePatch = req.statePatch() != null && !req.statePatch().isEmpty();
-        boolean hasGraphOverride = req.overrideGraphVersionId() != null && !req.overrideGraphVersionId().isBlank();
-        if ((hasStatePatch || hasGraphOverride) && !isSuperAdmin) {
-            throw new DomainException(HttpStatus.FORBIDDEN, "time_travel_patch_forbidden");
-        }
+        validateForkOverrides(isSuperAdmin, hasStatePatch, req);
 
         String effectiveNs = req.checkpointNs() == null ? GraphConstants.ROOT_NAMESPACE : req.checkpointNs();
         ThreadBranchEntity sourceBranch = requireSourceBranch(thread, req.sourceBranchId());
@@ -253,9 +265,7 @@ public class TimeTravelService {
         newBranch.setForkReason(forkReason.value());
         newBranch.setGraphVersionId(graphVersionId);
         newBranch.setMetadata(req.metadata() == null ? Map.of() : new LinkedHashMap<>(req.metadata()));
-        newBranch.setStatus(forkReason == ForkReason.EVAL_REPLAY
-                ? ThreadBranchStatus.EVAL
-                : ThreadBranchStatus.ACTIVE);
+        newBranch.setStatus(ThreadBranchStatus.ACTIVE);
         newBranch.setCreatedAt(now);
         newBranch.setUpdatedAt(now);
         threadBranchMapper.insert(newBranch);
@@ -275,7 +285,6 @@ public class TimeTravelService {
             return;
         }
         boolean confirmed = req.confirmGraphMigration()
-                || req.forkReason() == ForkReason.EVAL_REPLAY
                 || (req.metadata() != null && Boolean.TRUE.equals(req.metadata().get("confirm_graph_migration")));
         var targetVer = graphVersionMapper.selectById(effectiveGraphVersionId);
         if (targetVer == null) {
@@ -330,10 +339,9 @@ public class TimeTravelService {
             triggerPayload.put("checkpoint_ns", req.checkpointNs().trim());
         }
         if (req.overridePromptVersionId() != null && !req.overridePromptVersionId().isBlank()) {
-            triggerPayload.put("override_prompt_version_id", req.overridePromptVersionId().trim());
-        }
-        if (req.checkpointNs() != null && !req.checkpointNs().isEmpty()) {
-            triggerPayload.put("checkpoint_ns", req.checkpointNs());
+            triggerPayload.put(
+                    LlmNodeContract.INPUT_OVERRIDE_PROMPT_VERSION_ID,
+                    req.overridePromptVersionId().trim());
         }
 
         GraphRunEntity run = new GraphRunEntity();
@@ -343,8 +351,7 @@ public class TimeTravelService {
         run.setGraphVersionId(effectiveGraphVersionId);
         run.setSessionId(thread.getSessionId());
         run.setOwnerId(thread.getOwnerId());
-        run.setOrigin(forkReason == ForkReason.EVAL_REPLAY ? "eval" : "user");
-        run.setEvalTrialId(req.evalTrialId());
+        run.setOrigin("user");
         run.setModelProfileId(req.overrideModelProfileId());
         run.setMetadata(Map.of("fork_reason", forkReason.value(), "source_branch_id", sourceBranchId));
         run.setTriggerType(triggerType);
@@ -368,14 +375,12 @@ public class TimeTravelService {
         if (hasUserInput) {
             return GraphRunTriggerType.USER_MESSAGE;
         }
-        return forkReason == ForkReason.EVAL_REPLAY
-                ? GraphRunTriggerType.EVAL_REPLAY
-                : GraphRunTriggerType.FORK_RETRY;
+        return GraphRunTriggerType.FORK_RETRY;
     }
 
     private String maybeActivateBranch(
             ThreadEntity thread, String newBranchId, ForkReason forkReason, boolean activate) {
-        if (activate && forkReason != ForkReason.EVAL_REPLAY) {
+        if (activate) {
             threadMapper.updateActiveBranch(thread.getId(), newBranchId);
             return newBranchId;
         }

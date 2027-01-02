@@ -1,10 +1,8 @@
 package com.athena.config;
 
-import com.athena.common.enums.EvalToolExecutionMode;
 import com.athena.common.enums.IdentitySpoofingPolicy;
 import com.athena.common.enums.SandboxMode;
 import com.athena.config.properties.EmbeddingProperties;
-import com.athena.config.properties.EvalProperties;
 import com.athena.config.properties.GuardrailsProperties;
 import com.athena.config.properties.HttpClientProperties;
 import com.athena.config.properties.KnowledgeWorkerProperties;
@@ -13,6 +11,7 @@ import com.athena.config.properties.MaintenanceWorkerProperties;
 import com.athena.config.properties.McpProperties;
 import com.athena.config.properties.OcrProperties;
 import com.athena.config.properties.QdrantProperties;
+import com.athena.config.properties.RagExecutionProperties;
 import com.athena.config.properties.RedisProperties;
 import com.athena.config.properties.RerankProperties;
 import com.athena.config.properties.RetryProperties;
@@ -38,14 +37,6 @@ public final class TestProperties {
 
     public static EmbeddingBuilder embedding(EmbeddingProperties base) {
         return new EmbeddingBuilder(base != null ? base : EmbeddingProperties.defaults());
-    }
-
-    public static EvalBuilder eval() {
-        return new EvalBuilder(EvalProperties.defaults());
-    }
-
-    public static EvalBuilder eval(EvalProperties base) {
-        return new EvalBuilder(base != null ? base : EvalProperties.defaults());
     }
 
     public static GuardrailsBuilder guardrails() {
@@ -112,6 +103,21 @@ public final class TestProperties {
 
     public static QdrantBuilder qdrant(QdrantProperties base) {
         return new QdrantBuilder(base != null ? base : QdrantProperties.defaults());
+    }
+
+    public static RagExecutionProperties ragExecution() {
+        return new RagExecutionProperties(
+                RagExecutionProperties.DEFAULT_EXECUTION_TIMEOUT_SECONDS,
+                RagExecutionProperties.DEFAULT_MAX_CONCURRENT_EXECUTIONS,
+                RagExecutionProperties.DEFAULT_RECALL_TIMEOUT_SECONDS,
+                RagExecutionProperties.DEFAULT_MAX_CONCURRENT_RECALL_TASKS,
+                RagExecutionProperties.DEFAULT_CANDIDATE_LIMIT_PER_QUERY,
+                RagExecutionProperties.DEFAULT_PARALLEL_QUERIES,
+                RagExecutionProperties.DEFAULT_TOP_K,
+                RagExecutionProperties.DEFAULT_CONTEXT_BUDGET_TOKENS,
+                RagExecutionProperties.DEFAULT_BUILTIN_SUBAGENT_MAX_ITERATIONS,
+                RagExecutionProperties.DEFAULT_BUILTIN_SUBAGENT_TIMEOUT_SECONDS,
+                RagExecutionProperties.DEFAULT_ORG_ID);
     }
 
     public static RedisBuilder redis() {
@@ -235,105 +241,6 @@ public final class TestProperties {
         public EmbeddingProperties build() {
             return new EmbeddingProperties(
                     baseUrl, apiKey, model, dimensions, sendDimensions, timeoutSeconds, batchSize);
-        }
-    }
-
-    public static final class EvalBuilder {
-        private int maxConcurrency;
-        private int gradingMaxConcurrency;
-        private long pollIntervalMs;
-        private long reclaimIntervalMs;
-        private int defaultTrialTimeoutSeconds;
-        private int defaultGradingTimeoutSeconds;
-        private BigDecimal inputCostPer1mTokensUsd;
-        private BigDecimal outputCostPer1mTokensUsd;
-        private EvalToolExecutionMode defaultToolExecutionMode;
-        private int trialLeaseSeconds;
-        private long leaseRenewIntervalMs;
-
-        private EvalBuilder(EvalProperties base) {
-            this.maxConcurrency = base.maxConcurrency();
-            this.gradingMaxConcurrency = base.gradingMaxConcurrency();
-            this.pollIntervalMs = base.pollIntervalMs();
-            this.reclaimIntervalMs = base.reclaimIntervalMs();
-            this.defaultTrialTimeoutSeconds = base.defaultTrialTimeoutSeconds();
-            this.defaultGradingTimeoutSeconds = base.defaultGradingTimeoutSeconds();
-            this.inputCostPer1mTokensUsd = base.inputCostPer1mTokensUsd();
-            this.outputCostPer1mTokensUsd = base.outputCostPer1mTokensUsd();
-            this.defaultToolExecutionMode = base.defaultToolExecutionMode();
-            this.trialLeaseSeconds = base.trialLeaseSeconds();
-            this.leaseRenewIntervalMs = base.leaseRenewIntervalMs();
-        }
-
-        public EvalBuilder maxConcurrency(int maxConcurrency) {
-            this.maxConcurrency = maxConcurrency;
-            return this;
-        }
-
-        public EvalBuilder gradingMaxConcurrency(int gradingMaxConcurrency) {
-            this.gradingMaxConcurrency = gradingMaxConcurrency;
-            return this;
-        }
-
-        public EvalBuilder pollIntervalMs(long pollIntervalMs) {
-            this.pollIntervalMs = pollIntervalMs;
-            return this;
-        }
-
-        public EvalBuilder reclaimIntervalMs(long reclaimIntervalMs) {
-            this.reclaimIntervalMs = reclaimIntervalMs;
-            return this;
-        }
-
-        public EvalBuilder defaultTrialTimeoutSeconds(int defaultTrialTimeoutSeconds) {
-            this.defaultTrialTimeoutSeconds = defaultTrialTimeoutSeconds;
-            return this;
-        }
-
-        public EvalBuilder defaultGradingTimeoutSeconds(int defaultGradingTimeoutSeconds) {
-            this.defaultGradingTimeoutSeconds = defaultGradingTimeoutSeconds;
-            return this;
-        }
-
-        public EvalBuilder inputCostPer1mTokensUsd(BigDecimal inputCostPer1mTokensUsd) {
-            this.inputCostPer1mTokensUsd = inputCostPer1mTokensUsd;
-            return this;
-        }
-
-        public EvalBuilder outputCostPer1mTokensUsd(BigDecimal outputCostPer1mTokensUsd) {
-            this.outputCostPer1mTokensUsd = outputCostPer1mTokensUsd;
-            return this;
-        }
-
-        public EvalBuilder defaultToolExecutionMode(
-                EvalToolExecutionMode defaultToolExecutionMode) {
-            this.defaultToolExecutionMode = defaultToolExecutionMode;
-            return this;
-        }
-
-        public EvalBuilder trialLeaseSeconds(int trialLeaseSeconds) {
-            this.trialLeaseSeconds = trialLeaseSeconds;
-            return this;
-        }
-
-        public EvalBuilder leaseRenewIntervalMs(long leaseRenewIntervalMs) {
-            this.leaseRenewIntervalMs = leaseRenewIntervalMs;
-            return this;
-        }
-
-        public EvalProperties build() {
-            return new EvalProperties(
-                    maxConcurrency,
-                    gradingMaxConcurrency,
-                    pollIntervalMs,
-                    reclaimIntervalMs,
-                    defaultTrialTimeoutSeconds,
-                    defaultGradingTimeoutSeconds,
-                    inputCostPer1mTokensUsd,
-                    outputCostPer1mTokensUsd,
-                    defaultToolExecutionMode,
-                    trialLeaseSeconds,
-                    leaseRenewIntervalMs);
         }
     }
 
@@ -623,7 +530,6 @@ public final class TestProperties {
         private int authSessionRetentionDays;
         private int idempotencyRetentionDays;
         private int softDeletedSessionRetentionDays;
-        private int orphanEvalSessionRetentionHours;
         private boolean memoryReconcileEnabled;
         private int memoryReconcilePageSize;
         private int memoryReconcileMaxPages;
@@ -635,7 +541,6 @@ public final class TestProperties {
             this.authSessionRetentionDays = base.authSessionRetentionDays();
             this.idempotencyRetentionDays = base.idempotencyRetentionDays();
             this.softDeletedSessionRetentionDays = base.softDeletedSessionRetentionDays();
-            this.orphanEvalSessionRetentionHours = base.orphanEvalSessionRetentionHours();
             this.memoryReconcileEnabled = base.memoryReconcileEnabled();
             this.memoryReconcilePageSize = base.memoryReconcilePageSize();
             this.memoryReconcileMaxPages = base.memoryReconcileMaxPages();
@@ -672,12 +577,6 @@ public final class TestProperties {
             return this;
         }
 
-        public MaintenanceWorkerBuilder orphanEvalSessionRetentionHours(
-                int orphanEvalSessionRetentionHours) {
-            this.orphanEvalSessionRetentionHours = orphanEvalSessionRetentionHours;
-            return this;
-        }
-
         public MaintenanceWorkerBuilder memoryReconcileEnabled(boolean memoryReconcileEnabled) {
             this.memoryReconcileEnabled = memoryReconcileEnabled;
             return this;
@@ -701,7 +600,6 @@ public final class TestProperties {
                     authSessionRetentionDays,
                     idempotencyRetentionDays,
                     softDeletedSessionRetentionDays,
-                    orphanEvalSessionRetentionHours,
                     memoryReconcileEnabled,
                     memoryReconcilePageSize,
                     memoryReconcileMaxPages);
@@ -874,6 +772,7 @@ public final class TestProperties {
         private String model;
         private int candidateLimit;
         private Double minScore;
+        private RerankProperties.ScoreNormalization scoreNormalization;
         private double timeoutSeconds;
         private int maxRetries;
 
@@ -883,6 +782,7 @@ public final class TestProperties {
             this.model = base.model();
             this.candidateLimit = base.candidateLimit();
             this.minScore = base.minScore();
+            this.scoreNormalization = base.scoreNormalization();
             this.timeoutSeconds = base.timeoutSeconds();
             this.maxRetries = base.maxRetries();
         }
@@ -912,6 +812,11 @@ public final class TestProperties {
             return this;
         }
 
+        public RerankBuilder scoreNormalization(RerankProperties.ScoreNormalization scoreNormalization) {
+            this.scoreNormalization = scoreNormalization;
+            return this;
+        }
+
         public RerankBuilder timeoutSeconds(double timeoutSeconds) {
             this.timeoutSeconds = timeoutSeconds;
             return this;
@@ -924,7 +829,14 @@ public final class TestProperties {
 
         public RerankProperties build() {
             return new RerankProperties(
-                    baseUrl, apiKey, model, candidateLimit, minScore, timeoutSeconds, maxRetries);
+                    baseUrl,
+                    apiKey,
+                    model,
+                    candidateLimit,
+                    minScore,
+                    scoreNormalization,
+                    timeoutSeconds,
+                    maxRetries);
         }
     }
 

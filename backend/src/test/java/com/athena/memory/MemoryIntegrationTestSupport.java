@@ -10,6 +10,7 @@ import com.athena.config.properties.QdrantProperties;
 import com.athena.config.JacksonConfig;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
 import com.athena.memory.client.MemoryQdrantClient;
+import com.athena.memory.store.GraphStoreItemMapper;
 import com.athena.memory.service.MemoryIndexService;
 import com.athena.org.mapper.UserMapper;
 import com.athena.preference.mapper.UserMemoryMapper;
@@ -83,7 +84,8 @@ public final class MemoryIntegrationTestSupport {
             UserMemoryMapper memoryMapper,
             UserWorkProfileMapper profileMapper,
             UserMapper userMapper,
-            ProjectMapper projectMapper) {}
+            ProjectMapper projectMapper,
+            GraphStoreItemMapper graphStoreItemMapper) {}
 
     public record QdrantContext(
             QdrantProperties qdrantProperties,
@@ -187,6 +189,7 @@ public static void withIsolatedPostgres(String prefix, ThrowingConsumer<PgContex
             configuration.addMapper(UserWorkProfileMapper.class);
             configuration.addMapper(UserMapper.class);
             configuration.addMapper(ProjectMapper.class);
+            configuration.addMapper(GraphStoreItemMapper.class);
 
             MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
             interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
@@ -214,7 +217,8 @@ public static void withIsolatedPostgres(String prefix, ThrowingConsumer<PgContex
                             sqlSession.getMapper(UserMemoryMapper.class),
                             sqlSession.getMapper(UserWorkProfileMapper.class),
                             sqlSession.getMapper(UserMapper.class),
-                            sqlSession.getMapper(ProjectMapper.class));
+                            sqlSession.getMapper(ProjectMapper.class),
+                            sqlSession.getMapper(GraphStoreItemMapper.class));
             action.accept(ctx);
         } finally {
             adminJdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");

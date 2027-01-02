@@ -39,7 +39,6 @@ public class BuiltinToolExecutor {
             String chatSessionId,
             String projectId,
             List<String> knowledgeBaseIds,
-            String evalTrialId,
             RetrievalOptions retrieval) {
     }
 

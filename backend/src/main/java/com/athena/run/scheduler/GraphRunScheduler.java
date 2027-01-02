@@ -459,7 +459,7 @@ public class GraphRunScheduler {
                         resumePayloads,
                         namespaces);
             }
-            case FORK_RETRY, EVAL_REPLAY -> {
+            case FORK_RETRY -> {
                 Map<String, Object> patch =
                         payload.get("state_patch") instanceof Map<?, ?> map
                                 ? (Map<String, Object>) map

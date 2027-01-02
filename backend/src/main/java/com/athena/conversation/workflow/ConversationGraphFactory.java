@@ -817,8 +817,8 @@ public final class ConversationGraphFactory {
         String callName = call == null ? DISPATCH_SUBAGENTS_TOOL : call.name();
 
         String errorCode = childState.get("error_code") instanceof String value ? value : null;
-        String finalAnswer =
-                childState.get(FINAL_ANSWER_CHANNEL) instanceof String value ? value : "";
+        Object rawFinalAnswer = childState.get(FINAL_ANSWER_CHANNEL);
+        String finalAnswer = formatSubagentFinalAnswer(rawFinalAnswer);
         boolean success = errorCode == null || errorCode.isBlank();
         String content = success ? finalAnswer : "子智能体执行失败: " + errorCode;
 
@@ -832,6 +832,20 @@ public final class ConversationGraphFactory {
                         null,
                         Map.of("success", success, "subagent", true));
         return Map.of(CanonicalHistoryChannel.DEFAULT_NAME, List.of(entry));
+    }
+
+    private static String formatSubagentFinalAnswer(@Nullable Object rawFinalAnswer) {
+        if (rawFinalAnswer == null) {
+            return "";
+        }
+        if (rawFinalAnswer instanceof String text) {
+            return text;
+        }
+        try {
+            return JacksonConfig.sharedJsonMapper().writeValueAsString(rawFinalAnswer);
+        } catch (JsonProcessingException e) {
+            return String.valueOf(rawFinalAnswer);
+        }
     }
 
     private static String extractAnswerText(Object resumeRaw) {

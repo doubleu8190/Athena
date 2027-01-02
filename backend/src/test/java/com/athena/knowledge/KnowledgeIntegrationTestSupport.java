@@ -684,7 +684,11 @@ public final class KnowledgeIntegrationTestSupport {
             RemoteEmbeddingClient embeddingClient =
                     new RemoteEmbeddingClient(embeddingProperties, okHttpClient);
             RemoteRerankClient rerankClient =
-                    new RemoteRerankClient(rerankProperties, okHttpClient);
+                    new RemoteRerankClient(
+                            rerankProperties,
+                            okHttpClient,
+                            new org.springframework.beans.factory.support.StaticListableBeanFactory()
+                                    .getBeanProvider(io.micrometer.core.instrument.MeterRegistry.class));
 
             try (AnnotationConfigApplicationContext appCtx =
                     new AnnotationConfigApplicationContext()) {

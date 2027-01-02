@@ -51,8 +51,6 @@ public record ToolRetryPolicy(
                     "mcp_redirect_rejected",
                     "tool_unavailable",
                     "tool_permission_denied",
-                    "eval_tool_execution_blocked",
-                    "eval_trial_max_tool_calls_exceeded",
                     "sandbox_approval_hash_mismatch");
 
     public ToolRetryPolicy {

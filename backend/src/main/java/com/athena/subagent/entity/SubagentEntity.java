@@ -2,12 +2,14 @@ package com.athena.subagent.entity;
 
 import com.athena.access.enums.VisibilityScope;
 import com.athena.config.typehandler.StringListJsonbTypeHandler;
+import com.athena.subagent.enums.SubagentExecutionMode;
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
 import java.util.List;
+import org.springframework.lang.Nullable;
 
 /**
  * 自定义 Subagent 配置持久化实体（对应 subagents 表）。
@@ -36,6 +38,14 @@ public class SubagentEntity {
     private String ownerDepartmentId;
     private Integer maxLlmRequests;
     private Integer timeoutSeconds;
+    private SubagentExecutionMode executionMode;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    @Nullable
+    private String graphSlug;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
+    @Nullable
+    private String graphVersionId;
+    private Boolean isBuiltin;
     private Integer version;
     private String createdBy;
     private Instant deletedAt;
@@ -136,6 +146,40 @@ public class SubagentEntity {
 
     public void setTimeoutSeconds(Integer timeoutSeconds) {
         this.timeoutSeconds = timeoutSeconds;
+    }
+
+    public SubagentExecutionMode getExecutionMode() {
+        return executionMode;
+    }
+
+    public void setExecutionMode(SubagentExecutionMode executionMode) {
+        this.executionMode = executionMode;
+    }
+
+    @Nullable
+    public String getGraphSlug() {
+        return graphSlug;
+    }
+
+    public void setGraphSlug(@Nullable String graphSlug) {
+        this.graphSlug = graphSlug;
+    }
+
+    @Nullable
+    public String getGraphVersionId() {
+        return graphVersionId;
+    }
+
+    public void setGraphVersionId(@Nullable String graphVersionId) {
+        this.graphVersionId = graphVersionId;
+    }
+
+    public Boolean getIsBuiltin() {
+        return isBuiltin;
+    }
+
+    public void setIsBuiltin(Boolean isBuiltin) {
+        this.isBuiltin = isBuiltin;
     }
 
     public Integer getVersion() {

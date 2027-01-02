@@ -25,6 +25,7 @@ import com.athena.access.model.AccessModels.ResourceAccessTarget;
 import com.athena.access.model.AccessModels.VisibilityGrantInput;
 import com.athena.access.model.AccessModels.VisibilityGrantRequestDto;
 import com.athena.access.service.AccessPolicyService.GrantableUserDto;
+import com.athena.common.PatchField;
 import com.athena.security.enums.AuthProvider;
 import com.athena.security.enums.UserRole;
 import com.athena.security.enums.UserStatus;
@@ -106,7 +107,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     VisibilityScope.RESTRICTED,
                     null,
-                    List.of());
+                    List.of(),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
             DomainException emptyEx = assertThrows(
                     DomainException.class,
                     () -> ctx.subagentService().createSubagent(superActor, emptyGrantsReq));
@@ -126,7 +130,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     VisibilityScope.RESTRICTED,
                     "dept_a",
-                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)));
+                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
             DomainException withDeptEx = assertThrows(
                     DomainException.class,
                     () -> ctx.subagentService().createSubagent(superActor, withDeptReq));
@@ -146,7 +153,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     VisibilityScope.RESTRICTED,
                     null,
-                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_disabled", false)));
+                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_disabled", false)),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
             DomainException disabledEx = assertThrows(
                     DomainException.class,
                     () -> ctx.subagentService().createSubagent(superActor, disabledUserReq));
@@ -165,7 +175,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     VisibilityScope.RESTRICTED,
                     null,
-                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_nonexistent", false)));
+                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_nonexistent", false)),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
             DomainException missingEx = assertThrows(
                     DomainException.class,
                     () -> ctx.subagentService().createSubagent(superActor, missingUserReq));
@@ -187,7 +200,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     List.of(
                             new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false),
-                            new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)));
+                            new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
             DomainException dupEx = assertThrows(
                     DomainException.class,
                     () -> ctx.subagentService().createSubagent(superActor, duplicateUserReq));
@@ -207,7 +223,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     VisibilityScope.RESTRICTED,
                     null,
-                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)));
+                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
             DomainException daEx = assertThrows(
                     DomainException.class,
                     () -> ctx.subagentService().createSubagent(deptAdminActor, deptAdminRestrictedReq));
@@ -227,7 +246,10 @@ class SubagentRestrictedAccessIntegrationTest {
                     null,
                     VisibilityScope.RESTRICTED,
                     null,
-                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", true)));
+                    List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", true)),
+                    com.athena.subagent.enums.SubagentExecutionMode.REACT,
+                    null,
+                    null);
 
             SubagentResponse created = ctx.subagentService().createSubagent(superActor, createReq);
             assertEquals(VisibilityScope.RESTRICTED, created.visibilityScope());
@@ -302,7 +324,10 @@ class SubagentRestrictedAccessIntegrationTest {
                             null,
                             null,
                             null,
-                            null));
+                            null,
+                            null,
+                            PatchField.absent(),
+                            PatchField.absent()));
             assertEquals(VisibilityScope.RESTRICTED, patchedDesc.visibilityScope());
             assertEquals(1, patchedDesc.visibilityGrants().size());
             assertEquals("u_tester", patchedDesc.visibilityGrants().get(0).targetId());
@@ -325,7 +350,10 @@ class SubagentRestrictedAccessIntegrationTest {
                             null,
                             List.of(
                                     new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false),
-                                    new VisibilityGrantRequestDto(GrantTargetType.DEPARTMENT, "dept_b", false))));
+                                    new VisibilityGrantRequestDto(GrantTargetType.DEPARTMENT, "dept_b", false)),
+                            null,
+                            PatchField.absent(),
+                            PatchField.absent()));
             assertEquals(2, combined.visibilityGrants().size());
             assertEquals(List.of("e2e-restricted-agent"), listSlugs(ctx.subagentService(), "u_tester"));
             assertEquals(List.of("e2e-restricted-agent"), listSlugs(ctx.subagentService(), "u_other"));
@@ -347,7 +375,10 @@ class SubagentRestrictedAccessIntegrationTest {
                             null,
                             VisibilityScope.DEPARTMENT,
                             "dept_a",
-                            null));
+                            null,
+                            null,
+                            PatchField.absent(),
+                            PatchField.absent()));
             assertEquals(VisibilityScope.DEPARTMENT, toDept.visibilityScope());
             assertEquals("dept_a", toDept.ownerDepartmentId());
 
@@ -366,7 +397,10 @@ class SubagentRestrictedAccessIntegrationTest {
                             null,
                             VisibilityScope.RESTRICTED,
                             null,
-                            List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false))));
+                            List.of(new VisibilityGrantRequestDto(GrantTargetType.USER, "u_tester", false)),
+                            null,
+                            PatchField.absent(),
+                            PatchField.absent()));
             assertEquals(VisibilityScope.RESTRICTED, backToRestricted.visibilityScope());
             assertNull(backToRestricted.ownerDepartmentId());
 

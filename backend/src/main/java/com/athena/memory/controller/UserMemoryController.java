@@ -69,7 +69,6 @@ public class UserMemoryController {
                                                 body.category() != null ? body.category().value() : null,
                                                 body.pinned(),
                                                 UserMemorySource.MANUAL,
-                                                null,
                                                 null)
                                 .memory();
                 return ResponseEntity.created(URI.create("/api/v1/me/memories/" + created.id()))

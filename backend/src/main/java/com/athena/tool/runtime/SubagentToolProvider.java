@@ -55,9 +55,12 @@ public class SubagentToolProvider implements ToolProvider {
         if (run.effectiveDepth() >= maxDepth) {
             return List.of();
         }
+        boolean knowledgeDisabled =
+                run.knowledgeBaseIds() != null && run.knowledgeBaseIds().isEmpty();
         List<SubagentEntity> visibleSubagents =
                 subagentService.listEnabledSubagentsForUser(run.ownerId()).stream()
                         .filter(agent -> options.allowsSubagent(agent.getId()))
+                        .filter(agent -> isSubagentAllowed(agent, knowledgeDisabled))
                         .toList();
         if (visibleSubagents.isEmpty()) {
             return List.of();
@@ -129,5 +132,13 @@ public class SubagentToolProvider implements ToolProvider {
                 (execCtx, remainingTimeout) ->
                         ToolExecutionResult.error(
                                 "subagent_async_dispatch_required", "子智能体委派须由图引擎动态子图节点调度执行。"));
+    }
+
+    private static boolean isSubagentAllowed(SubagentEntity agent, boolean knowledgeDisabled) {
+        if (knowledgeDisabled
+                && SubagentModels.BUILTIN_RAG_SUBAGENT_SLUG.equals(agent.getSlug())) {
+            return false;
+        }
+        return true;
     }
 }

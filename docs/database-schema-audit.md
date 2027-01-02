@@ -1,3 +1,5 @@
+> [!NOTE] 历史归档文档：后端内嵌的 `com.athena.eval` 模块与 `eval_*` 表已移除，评测能力已迁移至独立 `eval/` 子项目。
+
 # Athena 数据库表结构诊断报告与重构决策清单
 
 > 本文档基于 [database-schema.md](./database-schema.md) 的 48 张有效表及对应的 Flyway（`V1`–`V9`）、Java Entity/Mapper/Service 与跨存储（Qdrant / Redis / MinIO）实现交叉核验得出，旨在提供客观的问题定位与可落地的分级重构方案。

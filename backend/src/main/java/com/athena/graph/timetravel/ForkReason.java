@@ -5,8 +5,7 @@ public enum ForkReason {
     USER_EDIT("USER_EDIT"),
     USER_RETRY("USER_RETRY"),
     MODEL_SWITCH("MODEL_SWITCH"),
-    ADMIN_DEBUG("ADMIN_DEBUG"),
-    EVAL_REPLAY("EVAL_REPLAY");
+    ADMIN_DEBUG("ADMIN_DEBUG");
 
     private final String value;
 

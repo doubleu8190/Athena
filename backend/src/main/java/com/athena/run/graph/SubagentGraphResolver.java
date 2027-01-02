@@ -6,6 +6,7 @@ import com.athena.config.JacksonConfig;
 import com.athena.config.properties.RunWorkerProperties;
 import com.athena.conversation.context.CompactionPolicy;
 import com.athena.conversation.context.LlmEpisodeSummarizer;
+import com.athena.conversation.nodes.LlmNodeRuntime;
 import com.athena.conversation.workflow.ConversationGraphFactory;
 import com.athena.conversation.workflow.ConversationGraphFactory.LlmTurnPort;
 import com.athena.graph.checkpoint.entity.GraphRunEntity;
@@ -13,19 +14,25 @@ import com.athena.graph.core.CompiledGraph;
 import com.athena.graph.core.NodeContext;
 import com.athena.graph.core.NodeStateView;
 import com.athena.graph.core.ResolvedSubgraph;
+import com.athena.graph.core.SubgraphLookup;
 import com.athena.graph.core.SubgraphResolver;
+import com.athena.graph.declarative.GraphVersionResolver;
+import com.athena.graph.declarative.RagNodeContract;
 import com.athena.llm.client.LlmClient;
 import com.athena.llm.client.LlmToolDefinition;
 import com.athena.llm.model.LlmModels.RuntimeModelProfile;
 import com.athena.llm.service.ModelProfileService;
 import com.athena.run.worker.RunExecutionOptions;
 import com.athena.subagent.entity.SubagentEntity;
+import com.athena.subagent.enums.SubagentExecutionMode;
 import com.athena.subagent.model.SubagentModels;
 import com.athena.subagent.service.SubagentService;
 import com.athena.tool.pipeline.ToolEffectLedgerSupport;
 import com.athena.tool.pipeline.ToolExecutionPipeline;
 import com.athena.tool.pipeline.ToolInvocationResolver;
+import com.athena.tool.pipeline.ToolNodeRuntime;
 import com.athena.tool.runtime.AthenaToolPolicies;
+import com.athena.tool.runtime.RetrievalOptions;
 import com.athena.tool.runtime.ToolExecutionBridge;
 import com.athena.tool.runtime.ToolOptions;
 import com.athena.tool.runtime.ToolRunView;
@@ -35,6 +42,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.lang.Nullable;
 
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -111,6 +120,11 @@ public final class SubagentGraphResolver implements SubgraphResolver {
     }
 
     private Optional<SubagentEntity> findSubagent(String slug) {
+        List<String> kbIds = resolveParentKnowledgeBaseIds(context.parentRun());
+        boolean knowledgeDisabled = kbIds != null && kbIds.isEmpty();
+        if (knowledgeDisabled && SubagentModels.BUILTIN_RAG_SUBAGENT_SLUG.equals(slug)) {
+            return Optional.empty();
+        }
         return dependencies
                 .subagentService()
                 .listEnabledSubagentsForUser(context.parentRun().getOwnerId())
@@ -120,7 +134,19 @@ public final class SubagentGraphResolver implements SubgraphResolver {
                 .findFirst();
     }
 
+    @Nullable
+    private static List<String> resolveParentKnowledgeBaseIds(@Nullable GraphRunEntity run) {
+        if (run == null) {
+            return null;
+        }
+        ToolRunView view = GraphRunToolRunResolver.from(run, 0, Set.of(), null);
+        return view != null ? view.knowledgeBaseIds() : null;
+    }
+
     private ResolvedSubgraph buildSubagentGraph(SubagentSpec spec) {
+        if (spec.subagent().getExecutionMode() == SubagentExecutionMode.DECLARATIVE_GRAPH) {
+            return buildDeclarativeSubagentGraph(spec);
+        }
         GraphRunEntity parentRun = context.parentRun();
         ToolRunView subRunView =
                 GraphRunToolRunResolver.from(
@@ -159,6 +185,126 @@ public final class SubagentGraphResolver implements SubgraphResolver {
                 spec.policy(),
                 Map.of(ConversationGraphFactory.Config.class, subConfig),
                 true);
+    }
+
+    private ResolvedSubgraph buildDeclarativeSubagentGraph(SubagentSpec spec) {
+        SubagentEntity subagent = spec.subagent();
+        GraphVersionResolver resolver = dependencies.graphVersionResolver();
+        CompiledGraph target =
+                subagent.getGraphVersionId() != null && !subagent.getGraphVersionId().isBlank()
+                        ? resolver.resolveByVersionId(subagent.getGraphVersionId()).orElse(null)
+                        : resolver.resolve(subagent.getGraphSlug()).orElse(null);
+        if (target == null) {
+            log.warn(
+                    "declarative_subagent_graph_not_found run_id={} session_id={} subagent={}"
+                            + " slug={} versionId={}",
+                    context.parentRun().getId(),
+                    context.parentRun().getSessionId(),
+                    subagent.getSlug(),
+                    subagent.getGraphSlug(),
+                    subagent.getGraphVersionId());
+            return ResolvedSubgraph.notFound();
+        }
+        GraphRunEntity parentRun = context.parentRun();
+        CapabilityPolicy subPolicy = buildDeclarativeSubPolicy(spec, target);
+        ToolRunView subRunView =
+                GraphRunToolRunResolver.from(
+                        parentRun, context.nextDepth(), spec.allowedIds(), subPolicy);
+        Map<Class<?>, Object> extensions =
+                buildDeclarativeExtensions(subagent, parentRun, subRunView, resolver);
+        Map<String, Object> childInput = buildDeclarativeChildInput(spec, parentRun, subRunView);
+        return new ResolvedSubgraph(target, childInput, subPolicy, extensions, true);
+    }
+
+    private CapabilityPolicy buildDeclarativeSubPolicy(SubagentSpec spec, CompiledGraph target) {
+        CapabilityPolicy merged = spec.policy().intersect(target.defaultPolicy());
+        Set<String> denied = new LinkedHashSet<>(merged.toolPolicy().deniedTools());
+        denied.addAll(SubagentModels.FORBIDDEN_TOOL_IDS);
+        return merged.withToolPolicy(merged.toolPolicy().withDeniedTools(denied));
+    }
+
+    private Map<Class<?>, Object> buildDeclarativeExtensions(
+            SubagentEntity subagent,
+            GraphRunEntity parentRun,
+            ToolRunView subRunView,
+            GraphVersionResolver resolver) {
+        RuntimeModelProfile subProfile =
+                resolveSubagentProfile(subagent, context.defaultProfile());
+        String effectiveProfileId =
+                subProfile != null && subProfile.id() != null
+                        ? subProfile.id()
+                        : parentRun.getModelProfileId();
+        LlmNodeRuntime llmRuntime =
+                new LlmNodeRuntime(
+                        parentRun.getSessionId(),
+                        effectiveProfileId,
+                        dependencies.llmClient(),
+                        dependencies.modelProfileService(),
+                        null);
+        ToolExecutionPipeline subPipeline = buildSubagentPipeline(subRunView);
+        ToolInvocationResolver subResolver =
+                dependencies
+                        .pipelineFactory()
+                        .createInvocationResolver(subRunView, context.toolOptions());
+        ToolNodeRuntime toolRuntime = new ToolNodeRuntime(subPipeline, subResolver);
+        return Map.of(
+                SubgraphLookup.class, (SubgraphLookup) resolver::resolve,
+                LlmNodeRuntime.class, llmRuntime,
+                ToolNodeRuntime.class, toolRuntime);
+    }
+
+    private Map<String, Object> buildDeclarativeChildInput(
+            SubagentSpec spec, GraphRunEntity parentRun, ToolRunView subRunView) {
+        Map<String, Object> childInput = new LinkedHashMap<>();
+        childInput.put(RagNodeContract.CHANNEL_USER_QUERY, spec.task());
+        childInput.put(KEY_USER_TEXT, spec.task());
+        if (subRunView.knowledgeBaseIds() != null) {
+            childInput.put(
+                    RagNodeContract.INPUT_KNOWLEDGE_BASE_IDS_KEY, subRunView.knowledgeBaseIds());
+        }
+        String sessionProjectId =
+                dependencies.contextLoader().resolveSessionProjectId(parentRun.getSessionId());
+        if (sessionProjectId != null) {
+            childInput.put(RagNodeContract.INPUT_PROJECT_ID_KEY, sessionProjectId);
+        }
+        Map<String, Object> retrievalOptions = buildRetrievalOptionsMap(context.toolOptions());
+        Map<String, Object> metadata = parentRun.getMetadata();
+        if (metadata != null) {
+            if (sessionProjectId == null
+                    && metadata.get(RagNodeContract.INPUT_PROJECT_ID_KEY) instanceof String pid
+                    && !pid.isBlank()) {
+                childInput.put(RagNodeContract.INPUT_PROJECT_ID_KEY, pid.trim());
+            }
+            if (metadata.get(RagNodeContract.RETRIEVAL_OPTIONS_KEY) instanceof Map<?, ?> opts) {
+                for (Map.Entry<?, ?> entry : opts.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        retrievalOptions.put(String.valueOf(entry.getKey()), entry.getValue());
+                    }
+                }
+            }
+        }
+        if (!retrievalOptions.isEmpty()) {
+            childInput.put(RagNodeContract.RETRIEVAL_OPTIONS_KEY, retrievalOptions);
+        }
+        return childInput;
+    }
+
+    private static Map<String, Object> buildRetrievalOptionsMap(@Nullable ToolOptions toolOptions) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        if (toolOptions == null || toolOptions.retrieval() == null) {
+            return map;
+        }
+        RetrievalOptions retrieval = toolOptions.retrieval();
+        if (retrieval.topK() != null) {
+            map.put(RagNodeContract.OPT_TOP_K, retrieval.topK());
+        }
+        if (retrieval.rerankEnabled() != null) {
+            map.put(RagNodeContract.OPT_RERANK_ENABLED, retrieval.rerankEnabled());
+        }
+        if (retrieval.scoreThreshold() != null) {
+            map.put(RagNodeContract.OPT_SCORE_THRESHOLD, retrieval.scoreThreshold());
+        }
+        return map;
     }
 
     private ConversationGraphFactory.Config buildSubagentConfig(
@@ -265,6 +411,7 @@ public final class SubagentGraphResolver implements SubgraphResolver {
      * @param llmClient LLM 客户端
      * @param pipelineFactory 工具执行流水线工厂
      * @param workerProperties 运行 Worker 配置切片
+     * @param graphVersionResolver 声明式图版本解析器
      */
     public record Dependencies(
             SubagentService subagentService,
@@ -273,11 +420,13 @@ public final class SubagentGraphResolver implements SubgraphResolver {
             GraphContextLoader contextLoader,
             LlmClient llmClient,
             AthenaToolPipelineFactory pipelineFactory,
-            RunWorkerProperties workerProperties) {
+            RunWorkerProperties workerProperties,
+            GraphVersionResolver graphVersionResolver) {
 
-        /** 校验必需配置切片非空。 */
+        /** 校验必需配置切片与依赖非空。 */
         public Dependencies {
             Objects.requireNonNull(workerProperties, "workerProperties");
+            Objects.requireNonNull(graphVersionResolver, "graphVersionResolver");
         }
     }
 

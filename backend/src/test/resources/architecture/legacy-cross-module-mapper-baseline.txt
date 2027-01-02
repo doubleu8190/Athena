@@ -8,9 +8,6 @@ com.athena.access.service.VisibilityGrantService -> com.athena.org.mapper.Depart
 com.athena.access.service.VisibilityGrantService -> com.athena.org.mapper.UserDepartmentMapper
 com.athena.auth.service.AuthService -> com.athena.org.mapper.UserMapper
 com.athena.cli.OpsCliRunner -> com.athena.file.mapper.SessionFileMapper
-com.athena.eval.service.EvalDatasetService -> com.athena.preference.mapper.UserMemoryMapper
-com.athena.eval.worker.EvalTrialFixtureManager -> com.athena.file.mapper.SessionFileMapper
-com.athena.eval.worker.EvalTrialFixtureManager -> com.athena.preference.mapper.UserMemoryMapper
 com.athena.maintenance.worker.DatabaseMaintenanceScheduler -> com.athena.preference.mapper.UserMemoryMapper
 com.athena.memory.service.MemoryIndexReconciler -> com.athena.preference.mapper.UserMemoryMapper
 com.athena.memory.service.MemoryIndexService -> com.athena.preference.mapper.UserMemoryMapper

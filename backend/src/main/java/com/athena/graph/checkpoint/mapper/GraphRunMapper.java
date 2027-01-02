@@ -273,19 +273,6 @@ public interface GraphRunMapper extends BaseMapper<GraphRunEntity> {
         GraphRunEntity selectLatestWaitingBySessionId(@Param("sessionId") String sessionId);
 
         @Update("UPDATE graph_runs SET "
-                        + "status = 'FAILED', "
-                        + "error_code = #{errorCode}, "
-                        + "worker_id = NULL, "
-                        + "lease_expires_at = NULL, "
-                        + "finished_at = clock_timestamp(), "
-                        + "updated_at = clock_timestamp() "
-                        + "WHERE origin = 'eval' AND eval_trial_id = #{trialId} "
-                        + "AND status IN ('QUEUED', 'RUNNING', 'WAITING_FOR_INTERACTION', 'CANCELLING')")
-        int terminateUnfinishedByEvalTrialId(
-                        @Param("trialId") String trialId,
-                        @Param("errorCode") String errorCode);
-
-        @Update("UPDATE graph_runs SET "
                         + "status = 'CANCELLED', "
                         + "error_code = 'run_cancelled', "
                         + "worker_id = NULL, "

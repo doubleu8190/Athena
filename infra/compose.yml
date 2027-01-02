@@ -4,10 +4,11 @@ services:
   postgres:
     build:
       context: ./docker/postgres
-    image: athena-test-postgres:18.6-pgvector-0.8.7
+    image: athena-test-postgres:18-bookworm
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-athena}
       POSTGRES_TEST_DB: ${POSTGRES_TEST_DB:-athena_test}
+      POSTGRES_EVAL_DB: ${POSTGRES_EVAL_DB:-langfuse}
       POSTGRES_USER_FILE: /run/secrets/postgres_user
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     ports:
@@ -19,9 +20,9 @@ services:
       - postgres_password
     healthcheck:
       test: ["CMD", "/usr/local/bin/athena-postgres-healthcheck"]
-      interval: 5s
+      interval: 2s
       timeout: 5s
-      retries: 20
+      retries: 40
     restart: unless-stopped
 
   qdrant:
@@ -41,9 +42,9 @@ services:
           "CMD-SHELL",
           '/usr/local/bin/busybox wget -q -O /dev/null --header="api-key: $$QDRANT__SERVICE__API_KEY" http://127.0.0.1:6333/readyz',
         ]
-      interval: 5s
+      interval: 2s
       timeout: 3s
-      retries: 20
+      retries: 40
     restart: unless-stopped
 
   redis:
@@ -60,9 +61,9 @@ services:
       - ${ATHENA_DATA_DIR:-../../docker_volume/athena}/data/redis:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
+      interval: 2s
       timeout: 3s
-      retries: 20
+      retries: 40
     restart: unless-stopped
 
   minio:
@@ -92,9 +93,9 @@ services:
           "/dev/null",
           "http://127.0.0.1:9000/minio/health/ready",
         ]
-      interval: 5s
+      interval: 2s
       timeout: 3s
-      retries: 20
+      retries: 40
     restart: unless-stopped
 
   minio-init:
@@ -108,16 +109,17 @@ services:
       AWS_DEFAULT_REGION: us-east-1
       MINIO_DEV_BUCKET: ${MINIO_DEV_BUCKET:-athena-storage-dev}
       MINIO_TEST_BUCKET: ${MINIO_TEST_BUCKET:-athena-storage-test}
+      MINIO_EVAL_BUCKET: ${MINIO_EVAL_BUCKET:-langfuse}
     command:
       - |
-        # MinIO 已健康后分别创建统一对象存储开发桶和测试桶（桶内按前缀隔离 knowledge/ 与文件/技能）。
+        # MinIO 已健康后分别创建统一对象存储开发桶、测试桶与 eval 桶（桶内按前缀隔离）。
         attempt=0
         until aws --endpoint-url http://minio:9000 s3api list-buckets >/dev/null 2>&1; do
           attempt=$$((attempt + 1))
           if [ "$$attempt" -ge 60 ]; then echo 'MinIO 未在 60 秒内就绪' >&2; exit 1; fi
           sleep 1
         done
-        for bucket in "$$MINIO_DEV_BUCKET" "$$MINIO_TEST_BUCKET"; do
+        for bucket in "$$MINIO_DEV_BUCKET" "$$MINIO_TEST_BUCKET" "$$MINIO_EVAL_BUCKET"; do
           if ! aws --endpoint-url http://minio:9000 s3api head-bucket --bucket "$$bucket" >/dev/null 2>&1; then
             aws --endpoint-url http://minio:9000 s3api create-bucket --bucket "$$bucket"
           fi
@@ -126,6 +128,30 @@ services:
     secrets:
       - minio_root_user
       - minio_root_password
+
+  clickhouse:
+    build:
+      context: ./docker/clickhouse
+    image: athena-clickhouse:24.8-alpine
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_EVAL_DB:-langfuse}
+      CLICKHOUSE_USER_FILE: /run/secrets/clickhouse_user
+      CLICKHOUSE_PASSWORD_FILE: /run/secrets/clickhouse_password
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-9100}:9000"
+    volumes:
+      - ${ATHENA_DATA_DIR:-../../docker_volume/athena}/data/clickhouse:/var/lib/clickhouse
+    secrets:
+      - clickhouse_user
+      - clickhouse_password
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 40
+    restart: unless-stopped
 
   sandbox-gateway:
     build:
@@ -173,10 +199,10 @@ services:
       - sandbox_auth_token
     healthcheck:
       test: ["CMD", "/usr/local/bin/sandbox-gateway", "-healthcheck"]
-      interval: 10s
+      interval: 3s
       timeout: 5s
-      retries: 5
-      start_period: 5s
+      retries: 15
+      start_period: 3s
     restart: unless-stopped
 
   sandbox-runtime:
@@ -193,6 +219,7 @@ services:
       args:
         PRELOAD_MODELS: "${PRELOAD_MODELS:-false}"
         DEVICE: "${OCR_DEVICE:-cpu}"
+        PIP_INDEX_URL: "${OCR_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
     image: athena-ocr:latest
     ports:
       - "127.0.0.1:${OCR_PORT:-8095}:8095"
@@ -216,10 +243,10 @@ services:
       - ocr_api_key
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8095/healthz"]
-      interval: 15s
+      interval: 5s
       timeout: 5s
-      retries: 5
-      start_period: 60s
+      retries: 12
+      start_period: 15s
     restart: unless-stopped
 
   ocr-gpu:
@@ -230,6 +257,7 @@ services:
       args:
         PRELOAD_MODELS: "${PRELOAD_MODELS:-false}"
         DEVICE: "gpu"
+        PIP_INDEX_URL: "${OCR_PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}"
     image: athena-ocr:gpu
     ports:
       - "127.0.0.1:${OCR_PORT:-8095}:8095"
@@ -269,6 +297,10 @@ secrets:
     file: ${ATHENA_DATA_DIR:-../../docker_volume/athena}/secrets/minio_root_user
   minio_root_password:
     file: ${ATHENA_DATA_DIR:-../../docker_volume/athena}/secrets/minio_root_password
+  clickhouse_user:
+    file: ${ATHENA_DATA_DIR:-../../docker_volume/athena}/secrets/clickhouse_user
+  clickhouse_password:
+    file: ${ATHENA_DATA_DIR:-../../docker_volume/athena}/secrets/clickhouse_password
   sandbox_auth_token:
     file: ${ATHENA_DATA_DIR:-../../docker_volume/athena}/secrets/sandbox_auth_token
   ocr_api_key:

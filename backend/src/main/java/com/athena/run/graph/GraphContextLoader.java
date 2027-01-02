@@ -21,6 +21,7 @@ import com.athena.systemprompt.mapper.SystemPromptVersionMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -79,7 +80,7 @@ public class GraphContextLoader {
         String projectId = session != null ? session.getProjectId() : null;
         appendUserContext(ref, run.getOwnerId());
         appendProjectInstructions(ref, projectId, promptOptions);
-        appendPinnedMemories(ref, run.getOwnerId(), projectId, run.getEvalTrialId(), run.getTriggerPayload());
+        appendPinnedMemories(ref, run.getOwnerId(), projectId, run.getTriggerPayload());
         appendInputFilesHint(ref, run.getMetadata());
         return new LoadedPromptContext(systemPrompt, ref.toString().trim());
     }
@@ -89,6 +90,20 @@ public class GraphContextLoader {
         return base.isEmpty()
                 ? SYSTEM_BOUNDARY_NOTICE
                 : base + "\n\n" + SYSTEM_BOUNDARY_NOTICE;
+    }
+
+    /**
+     * 解析指定会话关联的项目 ID；{@code sessionId} 为空、会话不存在或未关联项目时返回 {@code null}。
+     */
+    @Nullable
+    public String resolveSessionProjectId(@Nullable String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        SessionEntity session = sessionAccessService.findById(sessionId);
+        return session != null && session.getProjectId() != null && !session.getProjectId().isBlank()
+                ? session.getProjectId().trim()
+                : null;
     }
 
     private String resolveMainSystemPrompt(GraphRunEntity run, PromptOptions promptOptions) {
@@ -160,7 +175,6 @@ public class GraphContextLoader {
             StringBuilder ref,
             String ownerId,
             String projectId,
-            String evalTrialId,
             Map<String, Object> triggerPayload) {
         if (ownerId == null || ownerId.isBlank()) {
             return;
@@ -169,7 +183,7 @@ public class GraphContextLoader {
                 ? s
                 : "";
         MemoryPromptSections sections = memoryService.buildMemoryPromptSections(
-                ownerId, projectId, queryText, evalTrialId);
+                ownerId, projectId, queryText);
         String combined = sections == null ? null : sections.combined();
         if (combined != null && !combined.isBlank()) {
             ref.append(combined).append("\n\n");

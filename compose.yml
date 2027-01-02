@@ -45,8 +45,14 @@ services:
       ATHENA_SANDBOX_AUTH_TOKEN: ${ATHENA_SANDBOX_AUTH_TOKEN}
       ATHENA_EMBEDDING_BASE_URL: ${ATHENA_EMBEDDING_BASE_URL:-http://host.docker.internal:11435/v1}
       ATHENA_RERANK_BASE_URL: ${ATHENA_RERANK_BASE_URL:-http://host.docker.internal:11436/v1}
+      ATHENA_RERANK_MIN_SCORE: ${ATHENA_RERANK_MIN_SCORE:-0.82}
+      ATHENA_RERANK_SCORE_NORMALIZATION: ${ATHENA_RERANK_SCORE_NORMALIZATION:-sigmoid}
       ATHENA_OCR_BASE_URL: ${ATHENA_OCR_BASE_URL:-http://host.docker.internal:8095}
       ATHENA_OCR_API_KEY: ${ATHENA_OCR_API_KEY}
+      ATHENA_OTLP_ENABLED: ${ATHENA_OTLP_ENABLED:-false}
+      ATHENA_OTLP_ENDPOINT: ${ATHENA_OTLP_ENDPOINT:-http://langfuse-web:3000/api/public/otel/v1/traces}
+      ATHENA_OTLP_AUTHORIZATION_HEADER: ${ATHENA_OTLP_AUTHORIZATION_HEADER:-}
+      ATHENA_OTLP_SERVICE_NAME: ${ATHENA_OTLP_SERVICE_NAME:-athena-backend}
       ATHENA_COOKIE_SECURE: "false"
       ATHENA_LOG_LEVEL: ${ATHENA_LOG_LEVEL:-INFO}
       JAVA_OPTS: ${JAVA_OPTS:-}
@@ -57,10 +63,10 @@ services:
       - ./var/mcp-certs:/app/mcp-certs:ro
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
-      interval: 10s
+      interval: 3s
       timeout: 5s
-      retries: 12
-      start_period: 30s
+      retries: 40
+      start_period: 10s
     restart: unless-stopped
     networks:
       - athena-infra
@@ -101,10 +107,10 @@ services:
         - python3
         - -c
         - "import ssl, urllib.request; ctx = ssl._create_unverified_context(); urllib.request.urlopen('https://127.0.0.1:8443/healthz', timeout=3, context=ctx).read()"
-      interval: 10s
+      interval: 3s
       timeout: 5s
-      retries: 6
-      start_period: 10s
+      retries: 20
+      start_period: 5s
     restart: unless-stopped
     networks:
       - athena-infra
@@ -145,10 +151,10 @@ services:
         - python3
         - -c
         - "import ssl, urllib.request; ctx = ssl._create_unverified_context(); urllib.request.urlopen('https://127.0.0.1:8443/healthz', timeout=3, context=ctx).read()"
-      interval: 10s
+      interval: 3s
       timeout: 5s
-      retries: 6
-      start_period: 10s
+      retries: 20
+      start_period: 5s
     restart: unless-stopped
     networks:
       - athena-infra

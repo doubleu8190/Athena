@@ -24,7 +24,6 @@ public final class TimeTravelModels {
             boolean resumeImmediately,
             Map<String, Object> newUserInput,
             boolean activateBranch,
-            String evalTrialId,
             Map<String, Object> metadata,
             String checkpointNs,
             String overridePromptVersionId,
@@ -42,7 +41,6 @@ public final class TimeTravelModels {
                 boolean resumeImmediately,
                 Map<String, Object> newUserInput,
                 boolean activateBranch,
-                String evalTrialId,
                 Map<String, Object> metadata,
                 String checkpointNs,
                 String overridePromptVersionId) {
@@ -58,7 +56,6 @@ public final class TimeTravelModels {
                     resumeImmediately,
                     newUserInput,
                     activateBranch,
-                    evalTrialId,
                     metadata,
                     checkpointNs,
                     overridePromptVersionId,
@@ -77,7 +74,6 @@ public final class TimeTravelModels {
                 boolean resumeImmediately,
                 Map<String, Object> newUserInput,
                 boolean activateBranch,
-                String evalTrialId,
                 Map<String, Object> metadata) {
             this(
                     threadId,
@@ -91,7 +87,6 @@ public final class TimeTravelModels {
                     resumeImmediately,
                     newUserInput,
                     activateBranch,
-                    evalTrialId,
                     metadata,
                     "",
                     null,

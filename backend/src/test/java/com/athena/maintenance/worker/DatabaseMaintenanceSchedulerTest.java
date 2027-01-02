@@ -85,10 +85,8 @@ class DatabaseMaintenanceSchedulerTest {
                     assertThat(countKnowledgeRequests(jdbc, "kr_keep")).isEqualTo(1);
 
                     assertThat(countById(jdbc, "sessions", "sess_del_old")).isZero();
-                    assertThat(countById(jdbc, "sessions", "sess_eval_old")).isZero();
                     assertThat(countById(jdbc, "sessions", "sess_active")).isEqualTo(1);
                     assertThat(countById(jdbc, "sessions", "sess_del_recent")).isEqualTo(1);
-                    assertThat(countById(jdbc, "sessions", "sess_eval_recent")).isEqualTo(1);
 
                     List<String> remainingMemoryIds =
                             qdrant.qdrantClient().scrollPoints(null, 50).points().stream()
@@ -140,13 +138,12 @@ class DatabaseMaintenanceSchedulerTest {
                     assertThat(countById(jdbc, "auth_sessions", "as_exp")).isEqualTo(1);
                     assertThat(countById(jdbc, "auth_sessions", "as_rev")).isEqualTo(1);
 
-                    // 后续幂等记录、软删会话、孤儿评测会话及真实 Qdrant 对账阶段全部继续完成
+                    // 后续幂等记录、软删会话及真实 Qdrant 对账阶段全部继续完成
                     assertThat(countById(jdbc, "run_requests", "rr_old")).isZero();
                     assertThat(countById(jdbc, "run_requests", "rr_keep")).isEqualTo(1);
                     assertThat(countKnowledgeRequests(jdbc, "kr_old")).isZero();
                     assertThat(countKnowledgeRequests(jdbc, "kr_keep")).isEqualTo(1);
                     assertThat(countById(jdbc, "sessions", "sess_del_old")).isZero();
-                    assertThat(countById(jdbc, "sessions", "sess_eval_old")).isZero();
                     assertThat(countById(jdbc, "sessions", "sess_active")).isEqualTo(1);
 
                     List<String> remainingMemoryIds =
@@ -209,16 +206,6 @@ class DatabaseMaintenanceSchedulerTest {
                 recentTs,
                 recentTs,
                 recentTs);
-        jdbc.update(
-                "INSERT INTO sessions(id, owner_id, title, origin, eval_trial_id, created_at, updated_at) "
-                        + "VALUES('sess_eval_old', 'u1', 'OldEval', 'eval', NULL, ?, ?)",
-                oldTs,
-                oldTs);
-        jdbc.update(
-                "INSERT INTO sessions(id, owner_id, title, origin, eval_trial_id, created_at, updated_at) "
-                        + "VALUES('sess_eval_recent', 'u1', 'RecentEval', 'eval', NULL, ?, ?)",
-                Timestamp.from(now.minus(Duration.ofHours(1))),
-                Timestamp.from(now.minus(Duration.ofHours(1))));
 
         jdbc.update(
                 "INSERT INTO run_requests(id, owner_id, session_id, operation, idempotency_key, "

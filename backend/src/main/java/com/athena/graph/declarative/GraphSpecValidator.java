@@ -23,7 +23,9 @@ public final class GraphSpecValidator {
             "context_compact_node",
             "store_io_node",
             "branch_router_node",
-            "sandbox_script_node");
+            "sandbox_script_node",
+            RagNodeContract.NODE_TYPE_KNOWLEDGE_RETRIEVE,
+            RagNodeContract.NODE_TYPE_KNOWLEDGE_RERANK);
 
     public static final Set<String> SUPPORTED_CHANNEL_TYPES = Set.of(
             "last_value",

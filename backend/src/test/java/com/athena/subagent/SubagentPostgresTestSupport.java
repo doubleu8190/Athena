@@ -8,6 +8,18 @@ import com.athena.access.enums.ResourceType;
 import com.athena.access.enums.VisibilityScope;
 import com.athena.access.mapper.ResourceVisibilityGrantMapper;
 import com.athena.access.service.AccessPolicyService;
+import com.athena.graph.declarative.BuiltInGraphBootstrapService;
+import com.athena.graph.declarative.BuiltInGraphBootstrapService.BuiltInDeclarativeGraphSpec;
+import com.athena.graph.declarative.GraphVersionResolver;
+import com.athena.graph.checkpoint.entity.GraphDefinitionEntity;
+import com.athena.graph.checkpoint.entity.GraphVersionEntity;
+import com.athena.graph.checkpoint.mapper.GraphDefinitionMapper;
+import com.athena.graph.checkpoint.mapper.GraphVersionMapper;
+import com.athena.graph.declarative.CelExpressionEngine;
+import com.athena.graph.declarative.DeclarativeGraphCompiler;
+import com.athena.graph.declarative.GraphReferenceLookup;
+import com.athena.graph.nodes.DeclarativeNodeActionRegistry;
+import com.athena.graph.core.CompiledGraph;
 import com.athena.llm.mapper.LlmModelProfileVersionMapper;
 import com.athena.org.enums.DepartmentStatus;
 import com.athena.org.mapper.DepartmentMapper;
@@ -82,7 +94,9 @@ public final class SubagentPostgresTestSupport {
             SubagentController subagentController,
             SubagentMapper subagentMapper,
             AccessPolicyService accessPolicyService,
-            ResourceVisibilityGrantMapper grantMapper) {}
+            ResourceVisibilityGrantMapper grantMapper,
+            BuiltInGraphBootstrapService graphBootstrapService,
+            GraphVersionResolver graphVersionResolver) {}
 
     @Configuration
     @EnableTransactionManagement(proxyTargetClass = true)
@@ -111,11 +125,28 @@ public final class SubagentPostgresTestSupport {
         }
 
         @Bean
+        GraphVersionResolver graphVersionResolver(GraphVersionMapper graphVersionMapper) {
+            DeclarativeNodeActionRegistry registry =
+                    new DeclarativeNodeActionRegistry(java.util.List.of());
+            return new GraphVersionResolver(
+                    graphVersionMapper, new CelExpressionEngine(), registry);
+        }
+
+        @Bean
+        BuiltInGraphBootstrapService builtInGraphBootstrapService(
+                GraphDefinitionMapper graphDefinitionMapper,
+                GraphVersionMapper graphVersionMapper) {
+            return new BuiltInGraphBootstrapService(graphDefinitionMapper, graphVersionMapper);
+        }
+
+        @Bean
         SubagentService subagentService(
                 SubagentMapper subagentMapper,
                 LlmModelProfileVersionMapper modelProfileMapper,
-                AccessPolicyService accessPolicyService) {
-            return new SubagentService(subagentMapper, modelProfileMapper, accessPolicyService);
+                AccessPolicyService accessPolicyService,
+                GraphVersionResolver graphVersionResolver) {
+            return new SubagentService(
+                    subagentMapper, modelProfileMapper, accessPolicyService, graphVersionResolver);
         }
 
         @Bean
@@ -165,6 +196,8 @@ public final class SubagentPostgresTestSupport {
             configuration.addMapper(ResourceVisibilityGrantMapper.class);
             configuration.addMapper(SubagentMapper.class);
             configuration.addMapper(LlmModelProfileVersionMapper.class);
+            configuration.addMapper(GraphDefinitionMapper.class);
+            configuration.addMapper(GraphVersionMapper.class);
 
             MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
             interceptor.addInnerInterceptor(new PaginationInnerInterceptor(DbType.POSTGRE_SQL));
@@ -205,8 +238,33 @@ public final class SubagentPostgresTestSupport {
                 appCtx.registerBean(
                         LlmModelProfileVersionMapper.class,
                         () -> sqlSession.getMapper(LlmModelProfileVersionMapper.class));
+                appCtx.registerBean(
+                        GraphDefinitionMapper.class,
+                        () -> sqlSession.getMapper(GraphDefinitionMapper.class));
+                appCtx.registerBean(
+                        GraphVersionMapper.class,
+                        () -> sqlSession.getMapper(GraphVersionMapper.class));
                 appCtx.register(SubagentTestSpringConfig.class);
                 appCtx.refresh();
+
+                BuiltInGraphBootstrapService bootstrapService =
+                        appCtx.getBean(BuiltInGraphBootstrapService.class);
+                var ragSpec =
+                        com.athena.knowledge.nodes.BuiltInRagGraphBootstrap
+                                .defaultCorrectiveRagSpec(
+                                        com.athena.config.TestProperties.ragExecution());
+                bootstrapService.ensureBuiltInDeclarativeGraph(
+                        new BuiltInDeclarativeGraphSpec(
+                                com.athena.knowledge.nodes.BuiltInRagGraphBootstrap.RAG_GRAPH_ID,
+                                com.athena.knowledge.nodes.BuiltInRagGraphBootstrap.RAG_GRAPH_SLUG,
+                                "Corrective RAG 默认检索图",
+                                "Built-in test graph",
+                                com.athena.knowledge.nodes.BuiltInRagGraphBootstrap
+                                        .RAG_GRAPH_VERSION_ID,
+                                ragSpec,
+                                "test_sha256",
+                                "init",
+                                java.util.Map.of()));
 
                 PgSubagentContext ctx =
                         new PgSubagentContext(
@@ -215,7 +273,9 @@ public final class SubagentPostgresTestSupport {
                                 appCtx.getBean(SubagentController.class),
                                 appCtx.getBean(SubagentMapper.class),
                                 appCtx.getBean(AccessPolicyService.class),
-                                appCtx.getBean(ResourceVisibilityGrantMapper.class));
+                                appCtx.getBean(ResourceVisibilityGrantMapper.class),
+                                bootstrapService,
+                                appCtx.getBean(GraphVersionResolver.class));
                 action.accept(ctx);
             }
         } finally {

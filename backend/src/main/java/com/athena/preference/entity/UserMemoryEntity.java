@@ -25,7 +25,6 @@ public class UserMemoryEntity {
     private String content;
     private UserMemorySource source;
     private String sourceSessionId;
-    private String evalTrialId;
     private Instant createdAt;
     private Instant updatedAt;
 
@@ -99,14 +98,6 @@ public class UserMemoryEntity {
 
     public void setSourceSessionId(String sourceSessionId) {
         this.sourceSessionId = sourceSessionId;
-    }
-
-    public String getEvalTrialId() {
-        return evalTrialId;
-    }
-
-    public void setEvalTrialId(String evalTrialId) {
-        this.evalTrialId = evalTrialId;
     }
 
     public Instant getCreatedAt() {

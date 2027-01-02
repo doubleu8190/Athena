@@ -46,10 +46,8 @@ public class MemoryRetrievalService {
             Boolean pinnedFilter,
             int limit,
             long timeoutMs,
-            boolean enforceMemoryEnabled,
-            String evalTrialId) {
-        String effectiveTrialId = CommonUtils.trimToNull(evalTrialId);
-        if (effectiveTrialId == null && enforceMemoryEnabled && !memoryRepository.isMemoryEnabled(userId)) {
+            boolean enforceMemoryEnabled) {
+        if (enforceMemoryEnabled && !memoryRepository.isMemoryEnabled(userId)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
         }
         String normalizedScope = MemoryRepository.normalizeOptionalScopeFilter(scopeFilter);
@@ -63,20 +61,17 @@ public class MemoryRetrievalService {
         }
         int safeLimit = Math.max(1, Math.min(MemoryModels.MAX_TOOL_SEARCH_LIMIT, limit));
 
-        List<UserMemoryEntity> orderedRows = List.of();
+        List<UserMemoryEntity> orderedRows = graphStoreSync.search(
+                userId,
+                activeProjectId,
+                effectiveScope,
+                normalizedCategory,
+                pinnedFilter,
+                normalizedQuery,
+                safeLimit);
         boolean degraded = false;
         String fallbackReason = null;
 
-        if (effectiveTrialId == null) {
-            orderedRows = graphStoreSync.search(
-                    userId,
-                    activeProjectId,
-                    effectiveScope,
-                    normalizedCategory,
-                    pinnedFilter,
-                    normalizedQuery,
-                    safeLimit);
-        }
         if (orderedRows.isEmpty()) {
             IndexSearchResult indexResult = searchIndexCandidates(
                     userId,
@@ -86,8 +81,7 @@ public class MemoryRetrievalService {
                     pinnedFilter,
                     normalizedQuery,
                     safeLimit,
-                    timeoutMs,
-                    effectiveTrialId);
+                    timeoutMs);
             orderedRows = indexResult.rows();
             degraded = indexResult.degraded();
             fallbackReason = indexResult.fallbackReason();
@@ -102,7 +96,6 @@ public class MemoryRetrievalService {
                     pinnedFilter,
                     normalizedQuery,
                     safeLimit,
-                    effectiveTrialId,
                     degraded);
         }
 
@@ -124,11 +117,7 @@ public class MemoryRetrievalService {
             Boolean pinnedFilter,
             String normalizedQuery,
             int safeLimit,
-            long timeoutMs,
-            String effectiveTrialId) {
-        if (effectiveTrialId != null) {
-            return new IndexSearchResult(List.of(), false, null);
-        }
+            long timeoutMs) {
         SearchCandidatesResult candidates = memoryIndexService.searchCandidates(
                 userId,
                 activeProjectId,
@@ -160,7 +149,6 @@ public class MemoryRetrievalService {
             Boolean pinnedFilter,
             String normalizedQuery,
             int safeLimit,
-            String effectiveTrialId,
             boolean degraded) {
         List<UserMemoryEntity> pgRows = memoryRepository.findFallbackCandidates(
                 userId,
@@ -169,8 +157,7 @@ public class MemoryRetrievalService {
                 normalizedCategory,
                 pinnedFilter,
                 normalizedQuery,
-                safeLimit,
-                effectiveTrialId);
+                safeLimit);
         if (pgRows.isEmpty()) {
             return existingRows;
         }
@@ -179,7 +166,7 @@ public class MemoryRetrievalService {
         for (UserMemoryEntity row : existingRows) {
             seenIds.add(row.getId());
         }
-        boolean canSelfHeal = effectiveTrialId == null && !degraded;
+        boolean canSelfHeal = !degraded;
         for (UserMemoryEntity row : pgRows) {
             if (seenIds.add(row.getId())) {
                 merged.add(row);

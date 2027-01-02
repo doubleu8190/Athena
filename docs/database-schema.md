@@ -1,3 +1,5 @@
+> [!NOTE] 历史归档文档：后端内嵌的 `com.athena.eval` 模块与 `eval_*` 表已移除，评测能力已迁移至独立 `eval/` 子项目。
+
 # Athena 数据库表结构字典（基于基线重构后 V1 有效态）
 
 > 本文档基于 `backend/src/main/resources/db/migration/V1__initial_schema.sql`（由原 V1–V11 合并）、`infra/docker/postgres/init/10-create-databases.sh` 以及 `backend/src/main/java/com/athena/**/entity|mapper` 整理，反映 **基线重构后 PostgreSQL 的有效表结构**（共 **49 张业务表**，不含 Flyway 元数据表 `flyway_schema_history`）。

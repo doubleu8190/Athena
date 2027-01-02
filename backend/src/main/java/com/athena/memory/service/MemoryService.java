@@ -115,9 +115,7 @@ public class MemoryService {
             String category,
             Boolean pinned,
             UserMemorySource source,
-            String sourceSessionId,
-            String evalTrialId) {
-        String effectiveTrialId = CommonUtils.trimToNull(evalTrialId);
+            String sourceSessionId) {
         String normalizedContent = PreferenceModels.validateUserMemoryContent(content);
         MemoryScope effectiveScope = MemoryScope.fromValue(scope);
         MemoryCategory effectiveCategory = MemoryCategory.fromValue(category);
@@ -126,20 +124,20 @@ public class MemoryService {
 
         ResolvedProjectRef projectRef = resolveProjectForSave(userId, effectiveScope, projectId);
         memoryRepository.lockUserForMemoryWrite(userId);
-        ensureChatMemoryEnabled(userId, effectiveSource, effectiveTrialId);
+        ensureChatMemoryEnabled(userId, effectiveSource);
 
         UserMemoryEntity duplicate = memoryRepository.findDuplicate(
-                userId, effectiveScope.value(), projectRef.projectId(), normalizedContent, effectiveTrialId);
+                userId, effectiveScope.value(), projectRef.projectId(), normalizedContent);
         if (duplicate != null) {
             return new SaveMemoryOutcome(
                     SaveMemoryStatus.UNCHANGED,
                     toMemoryResponse(duplicate, projectRef.projectName()));
         }
 
-        memoryRepository.ensureTotalQuota(userId, effectiveTrialId);
+        memoryRepository.ensureTotalQuota(userId);
         if (effectivePinned) {
             memoryRepository.ensurePinnedQuota(
-                    userId, effectiveScope.value(), projectRef.projectId(), effectiveTrialId);
+                    userId, effectiveScope.value(), projectRef.projectId());
         }
 
         UserMemoryEntity entity = buildNewEntity(
@@ -151,14 +149,11 @@ public class MemoryService {
                 normalizedContent,
                 effectiveSource,
                 sourceSessionId,
-                effectiveTrialId,
                 clock.instant());
         memoryRepository.insert(entity);
 
-        if (effectiveTrialId == null) {
-            graphStoreSync.syncMemory(entity);
-            CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(entity));
-        }
+        graphStoreSync.syncMemory(entity);
+        CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(entity));
 
         return new SaveMemoryOutcome(
                 SaveMemoryStatus.CREATED, toMemoryResponse(entity, projectRef.projectName()));
@@ -167,14 +162,13 @@ public class MemoryService {
     @Transactional(rollbackFor = Exception.class)
     public UserMemoryResponse updateMemory(
             String userId, String memoryId, String content, String category, Boolean pinned) {
-        return updateMemoryInternal(userId, null, false, null, memoryId, content, category, pinned);
+        return updateMemoryInternal(userId, null, false, memoryId, content, category, pinned);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public UserMemoryResponse updateMemoryInContext(
             String userId,
             String activeProjectId,
-            String evalTrialId,
             String memoryId,
             String content,
             String category,
@@ -183,7 +177,6 @@ public class MemoryService {
                 userId,
                 CommonUtils.trimToNull(activeProjectId),
                 true,
-                CommonUtils.trimToNull(evalTrialId),
                 memoryId,
                 content,
                 category,
@@ -192,17 +185,16 @@ public class MemoryService {
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemory(String userId, String memoryId) {
-        deleteMemoryInternal(userId, null, false, null, memoryId);
+        deleteMemoryInternal(userId, null, false, memoryId);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteMemoryInContext(
-            String userId, String activeProjectId, String evalTrialId, String memoryId) {
+            String userId, String activeProjectId, String memoryId) {
         deleteMemoryInternal(
                 userId,
                 CommonUtils.trimToNull(activeProjectId),
                 true,
-                CommonUtils.trimToNull(evalTrialId),
                 memoryId);
     }
 
@@ -233,8 +225,7 @@ public class MemoryService {
             Boolean pinnedFilter,
             int limit,
             long timeoutMs,
-            boolean enforceMemoryEnabled,
-            String evalTrialId) {
+            boolean enforceMemoryEnabled) {
         return retrievalService.search(
                 userId,
                 projectId,
@@ -244,8 +235,7 @@ public class MemoryService {
                 pinnedFilter,
                 limit,
                 timeoutMs,
-                enforceMemoryEnabled,
-                evalTrialId);
+                enforceMemoryEnabled);
     }
 
     public record MemoryPromptSections(String pinnedSection, String recalledSection) {
@@ -271,21 +261,20 @@ public class MemoryService {
     }
 
     public String buildMemoryPromptContext(
-            String userId, String projectId, String userQueryText, String evalTrialId) {
-        return buildMemoryPromptSections(userId, projectId, userQueryText, evalTrialId).combined();
+            String userId, String projectId, String userQueryText) {
+        return buildMemoryPromptSections(userId, projectId, userQueryText).combined();
     }
 
     public MemoryPromptSections buildMemoryPromptSections(
-            String userId, String projectId, String userQueryText, String evalTrialId) {
-        String effectiveTrialId = CommonUtils.trimToNull(evalTrialId);
+            String userId, String projectId, String userQueryText) {
         if (userId == null
                 || userId.isBlank()
-                || (effectiveTrialId == null && !memoryRepository.isMemoryEnabled(userId))) {
+                || !memoryRepository.isMemoryEnabled(userId)) {
             return MemoryPromptSections.empty();
         }
         String activeProjectId = CommonUtils.trimToNull(projectId);
         List<UserMemoryEntity> pinnedRows = memoryRepository.findScopedRows(
-                userId, activeProjectId, true, effectiveTrialId);
+                userId, activeProjectId, true);
         Map<String, String> projectNames = memoryRepository.resolveProjectNames(userId, pinnedRows);
 
         return promptRenderer.render(
@@ -304,8 +293,7 @@ public class MemoryService {
                             false,
                             MemoryModels.AUTO_RECALL_MAX_ITEMS + 4,
                             MemoryModels.AUTO_RECALL_TIMEOUT_MS,
-                            false,
-                            effectiveTrialId).items();
+                            false).items();
                 });
     }
 
@@ -331,7 +319,6 @@ public class MemoryService {
             String userId,
             String activeProjectId,
             boolean enforceProjectScope,
-            String evalTrialId,
             String memoryId,
             String content,
             String category,
@@ -343,10 +330,10 @@ public class MemoryService {
         MemoryCategory normalizedCategory = category != null ? MemoryCategory.fromValue(category) : null;
 
         UserMemoryEntity row = memoryRepository.lockAccessibleMemory(
-                userId, activeProjectId, enforceProjectScope, evalTrialId, memoryId);
+                userId, activeProjectId, enforceProjectScope, memoryId);
         if (Boolean.TRUE.equals(pinned) && !Boolean.TRUE.equals(row.getPinned())) {
             MemoryScope rowScope = row.getScope() != null ? row.getScope() : MemoryScope.PERSONAL;
-            memoryRepository.ensurePinnedQuota(userId, rowScope.value(), row.getProjectId(), evalTrialId);
+            memoryRepository.ensurePinnedQuota(userId, rowScope.value(), row.getProjectId());
         }
 
         if (normalizedContent != null && !normalizedContent.equals(row.getContent())) {
@@ -361,10 +348,8 @@ public class MemoryService {
         }
         memoryRepository.updateById(row);
 
-        if (evalTrialId == null) {
-            graphStoreSync.syncMemory(row);
-            CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(row));
-        }
+        graphStoreSync.syncMemory(row);
+        CommonUtils.runAfterCommit(() -> memoryIndexService.indexMemoryAsync(row));
 
         return toMemoryResponse(row, memoryRepository.resolveProjectName(userId, row.getProjectId()));
     }
@@ -373,16 +358,13 @@ public class MemoryService {
             String userId,
             String activeProjectId,
             boolean enforceProjectScope,
-            String evalTrialId,
             String memoryId) {
         UserMemoryEntity row = memoryRepository.lockAccessibleMemory(
-                userId, activeProjectId, enforceProjectScope, evalTrialId, memoryId);
+                userId, activeProjectId, enforceProjectScope, memoryId);
         memoryRepository.deleteById(row.getId());
-        if (evalTrialId == null) {
-            graphStoreSync.deleteMemory(row);
-            String deletedId = row.getId();
-            CommonUtils.runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
-        }
+        graphStoreSync.deleteMemory(row);
+        String deletedId = row.getId();
+        CommonUtils.runAfterCommit(() -> memoryIndexService.deleteMemoryAsync(deletedId));
     }
 
     private ResolvedProjectRef resolveProjectForSave(
@@ -402,9 +384,9 @@ public class MemoryService {
     }
 
     private void ensureChatMemoryEnabled(
-            String userId, UserMemorySource source, String evalTrialId) {
+            String userId, UserMemorySource source) {
         boolean isChatSource = source == UserMemorySource.CHAT_EXPLICIT || source == UserMemorySource.CHAT_AUTO;
-        if (evalTrialId == null && isChatSource && !memoryRepository.isMemoryEnabled(userId)) {
+        if (isChatSource && !memoryRepository.isMemoryEnabled(userId)) {
             throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "user_memory_disabled");
         }
     }
@@ -418,7 +400,6 @@ public class MemoryService {
             String content,
             UserMemorySource source,
             String sourceSessionId,
-            String evalTrialId,
             Instant now) {
         UserMemoryEntity entity = new UserMemoryEntity();
         entity.setId(Ids.newId("umem"));
@@ -430,7 +411,6 @@ public class MemoryService {
         entity.setContent(content);
         entity.setSource(source);
         entity.setSourceSessionId(CommonUtils.trimToNull(sourceSessionId));
-        entity.setEvalTrialId(evalTrialId);
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
         return entity;

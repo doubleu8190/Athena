@@ -1,6 +1,5 @@
 package com.athena.knowledge.service;
 
-import com.athena.access.enums.VisibilityScope;
 import com.athena.common.policy.CapabilityPolicy;
 import com.athena.common.store.GraphStore;
 import com.athena.common.store.StoreAccessContext;
@@ -10,33 +9,26 @@ import com.athena.graph.runtime.ExecutionRuntimeScope;
 import com.athena.knowledge.client.QdrantClient;
 import com.athena.knowledge.client.RemoteEmbeddingClient;
 import com.athena.knowledge.client.RemoteRerankClient;
-import com.athena.knowledge.client.RemoteRerankClient.RerankException;
-import com.athena.knowledge.client.RemoteRerankClient.RerankItem;
-import com.athena.knowledge.entity.KnowledgeBaseEntity;
 import com.athena.knowledge.enums.ChunkLocatorKind;
 import com.athena.knowledge.mapper.KnowledgeBaseMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper;
 import com.athena.knowledge.mapper.KnowledgeChunkMapper.ChunkProjection;
 import com.athena.knowledge.model.KnowledgeModels.ChunkLocator;
-import com.athena.knowledge.model.KnowledgeModels.KnowledgeBaseResponse;
 import com.athena.knowledge.model.KnowledgeModels.KnowledgeSearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchHit;
 import com.athena.knowledge.model.KnowledgeModels.SearchResult;
 import com.athena.knowledge.pipeline.ChineseTokenizer;
-import com.athena.knowledge.pipeline.TextChunker;
 import com.athena.llm.client.TokenCounter;
 import com.athena.web.DomainException;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -54,25 +46,23 @@ public class KnowledgeSearchService {
     public static final int MAX_VERSION_SCOPE_FILTER = 2000;
     private static final int MAX_QUERY_LENGTH = 4000;
     private static final int MAX_SEARCH_LIMIT = 20;
-
-    private static final Comparator<SearchHit> RANK_ORDER =
-            Comparator.comparingDouble(SearchHit::rank)
-                    .reversed()
-                    .thenComparing(SearchHit::documentId)
-                    .thenComparingInt(SearchHit::chunkOrdinal);
+    private static final int STORE_SEARCH_OVERSAMPLE_FACTOR = 4;
+    private static final int STORE_SEARCH_MAX_FETCH_LIMIT = 100;
+    private static final int KNOWLEDGE_BASE_NAMESPACE_INDEX = 3;
+    private static final int KNOWLEDGE_BASE_NAMESPACE_MIN_SIZE =
+            KNOWLEDGE_BASE_NAMESPACE_INDEX + 1;
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeSearchService.class);
 
     private final KnowledgeService knowledgeService;
-    private final KnowledgeBaseMapper baseMapper;
     private final KnowledgeChunkMapper chunkMapper;
     private final ChineseTokenizer tokenizer;
     private final RemoteEmbeddingClient embeddingClient;
-    private final TokenCounter tokenCounter;
     private final double semanticMinScore;
-    private final RemoteRerankClient rerankClient;
     private final QdrantClient qdrant;
     private final GraphStore graphStore;
+    private final KnowledgeRerankPacker rerankPacker;
+    private final KnowledgeScopeResolver scopeResolver;
 
     @Autowired
     public KnowledgeSearchService(
@@ -87,15 +77,14 @@ public class KnowledgeSearchService {
             QdrantClient qdrant,
             GraphStore graphStore) {
         this.knowledgeService = knowledgeService;
-        this.baseMapper = baseMapper;
         this.chunkMapper = chunkMapper;
         this.tokenizer = tokenizer;
         this.embeddingClient = embeddingClient;
-        this.tokenCounter = tokenCounter;
         this.semanticMinScore = workerProperties.semanticMinScore();
-        this.rerankClient = rerankClient;
         this.qdrant = qdrant;
         this.graphStore = graphStore;
+        this.rerankPacker = new KnowledgeRerankPacker(rerankClient, tokenCounter);
+        this.scopeResolver = new KnowledgeScopeResolver(knowledgeService, baseMapper, MAX_SEARCH_BASES);
     }
 
     public List<StoreSearchHit> searchViaGraphStore(
@@ -116,21 +105,34 @@ public class KnowledgeSearchService {
             return List.of();
         }
         if (allowedBases == null || allowedBases.size() > 1) {
+            int safeLimit = Math.max(1, limit);
+            int fetchLimit =
+                    allowedBases == null
+                            ? safeLimit
+                            : Math.min(
+                                    safeLimit * STORE_SEARCH_OVERSAMPLE_FACTOR,
+                                    STORE_SEARCH_MAX_FETCH_LIMIT);
             List<StoreSearchHit> hits =
                     graphStore.search(
                             List.of("org", "default", "knowledge"),
                             query.trim(),
                             Map.of(),
-                            Math.max(1, limit),
+                            fetchLimit,
                             effectiveAccess);
             if (allowedBases == null) {
                 return hits;
             }
             Set<String> allowedSet = Set.copyOf(allowedBases);
             return hits.stream()
-                    .filter(hit ->
-                            hit.item().namespace().size() >= 4
-                                    && allowedSet.contains(hit.item().namespace().get(3)))
+                    .filter(
+                            hit ->
+                                    hit.item().namespace().size()
+                                                    >= KNOWLEDGE_BASE_NAMESPACE_MIN_SIZE
+                                            && allowedSet.contains(
+                                                    hit.item()
+                                                            .namespace()
+                                                            .get(KNOWLEDGE_BASE_NAMESPACE_INDEX)))
+                    .limit(safeLimit)
                     .toList();
         }
         return graphStore.search(
@@ -176,17 +178,107 @@ public class KnowledgeSearchService {
         String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
         String normalizedQuery = validateSearchParams(baseIds, query, limit, contextBudget);
 
+        long started = System.nanoTime();
+        HybridRecallRaw raw =
+                executeHybridRecall(owner, baseIds, normalizedQuery, skipAccessCheck);
+        if (!raw.executed()) {
+            return new SearchResult(List.of(), List.of(), raw.degraded());
+        }
+        log.info(
+                "knowledge_qdrant_search run_id={} versions={} scope={} candidates={} rejected={}"
+                    + " elapsed_ms={}",
+                currentRunId(),
+                raw.versionsCount(),
+                raw.useBaseScope() ? "base" : "version",
+                raw.candidatesCount(),
+                raw.candidatesCount() - raw.ordered().size(),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+
+        return rerankPacker.finalizeHits(
+                new KnowledgeRerankPacker.FinalizeHitsCommand(
+                        normalizedQuery,
+                        raw.ordered(),
+                        limit,
+                        contextBudget,
+                        rerankEnabled,
+                        scoreThreshold,
+                        raw.channels(),
+                        raw.degraded()));
+    }
+
+    /**
+     * 对指定知识库执行关键词与向量混合召回，并按当前运行策略边界过滤可见范围。
+     */
+    public RecallResult retrieveCandidates(
+            String ownerId,
+            List<String> baseIds,
+            String query,
+            int candidateLimit,
+            AccessCheckMode accessCheckMode) {
+        boolean skipAccessCheck = accessCheckMode == AccessCheckMode.PREVERIFIED_BASE_IDS;
+        long started = System.nanoTime();
+        String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
+        int effectiveLimit = Math.max(1, Math.min(candidateLimit, CHANNEL_CANDIDATE_LIMIT));
+        String normalizedQuery = validateQueryAndBases(baseIds, query);
+
+        HybridRecallRaw raw =
+                executeHybridRecall(owner, baseIds, normalizedQuery, skipAccessCheck);
+        if (!raw.executed()) {
+            return new RecallResult(
+                    List.of(),
+                    raw.effectiveBases(),
+                    List.of(),
+                    List.copyOf(new LinkedHashSet<>(raw.degraded())),
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+        }
+
+        List<SearchHit> truncated =
+                raw.ordered().size() > effectiveLimit
+                        ? List.copyOf(raw.ordered().subList(0, effectiveLimit))
+                        : List.copyOf(raw.ordered());
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+        log.info(
+                "knowledge_qdrant_recall run_id={} versions={} scope={} candidates={} returned={}"
+                    + " elapsed_ms={}",
+                currentRunId(),
+                raw.versionsCount(),
+                raw.useBaseScope() ? "base" : "version",
+                raw.candidatesCount(),
+                truncated.size(),
+                elapsedMs);
+        return new RecallResult(
+                truncated,
+                raw.effectiveBases(),
+                List.copyOf(raw.channels()),
+                List.copyOf(new LinkedHashSet<>(raw.degraded())),
+                elapsedMs);
+    }
+
+    private HybridRecallRaw executeHybridRecall(
+            String owner,
+            List<String> baseIds,
+            String normalizedQuery,
+            boolean skipAccessCheck) {
         List<String> effectiveBases =
                 filterByPolicyBoundary(
                         resolveInitialReadableBases(owner, baseIds, skipAccessCheck));
         if (effectiveBases == null || effectiveBases.isEmpty()) {
-            return new SearchResult(List.of(), List.of(), List.of());
+            return new HybridRecallRaw(
+                    false, List.of(), List.of(), new ArrayList<>(), new ArrayList<>(), 0, false, 0);
         }
 
         List<KnowledgeChunkMapper.VisibleVersion> versions =
                 chunkMapper.visibleVersions(owner, effectiveBases);
         if (versions.isEmpty()) {
-            return new SearchResult(List.of(), List.of(), List.of());
+            return new HybridRecallRaw(
+                    false,
+                    List.copyOf(effectiveBases),
+                    List.of(),
+                    new ArrayList<>(),
+                    new ArrayList<>(),
+                    0,
+                    false,
+                    0);
         }
 
         String profileId = embeddingClient.profileId();
@@ -202,33 +294,50 @@ public class KnowledgeSearchService {
                 throw new DomainException(
                         HttpStatus.SERVICE_UNAVAILABLE, "knowledge_search_unavailable");
             }
-            return new SearchResult(List.of(), List.of(), List.of());
+            return new HybridRecallRaw(
+                    false,
+                    List.copyOf(effectiveBases),
+                    List.of(),
+                    channels,
+                    degraded,
+                    versions.size(),
+                    false,
+                    0);
         }
 
-        long started = System.nanoTime();
         boolean useBaseScope = versions.size() > MAX_VERSION_SCOPE_FILTER;
         List<QdrantClient.RankedPoint> candidates =
                 executeQdrantQuery(
                         useBaseScope, effectiveBases, versions, keywords, vector, profileId);
-        List<SearchHit> ordered = hydrateRankedHits(owner, baseIds, candidates, channels);
-        log.info(
-                "knowledge_qdrant_search versions={} scope={} candidates={} rejected={}"
-                    + " elapsed_ms={}",
-                versions.size(),
-                useBaseScope ? "base" : "version",
-                candidates.size(),
-                candidates.size() - ordered.size(),
-                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
-
-        return finalizeHits(
-                normalizedQuery,
+        List<SearchHit> ordered = hydrateRankedHits(owner, effectiveBases, candidates, channels);
+        return new HybridRecallRaw(
+                true,
+                List.copyOf(effectiveBases),
                 ordered,
-                limit,
-                contextBudget,
-                rerankEnabled,
-                scoreThreshold,
                 channels,
-                degraded);
+                degraded,
+                versions.size(),
+                useBaseScope,
+                candidates.size());
+    }
+
+    /**
+     * 对多路召回候选执行 RRF 融合去重、可选精排、相邻分块合并与 Token 预算裁剪。
+     */
+    public RerankPackResult rerankAndPack(RerankPackRequest request) {
+        return rerankPacker.rerankAndPack(request);
+    }
+
+    private String validateQueryAndBases(List<String> baseIds, String query) {
+        String normalizedQuery = query != null ? query.trim() : "";
+        if (normalizedQuery.isEmpty() || normalizedQuery.length() > MAX_QUERY_LENGTH) {
+            throw new DomainException(HttpStatus.UNPROCESSABLE_ENTITY, "search_request_invalid");
+        }
+        if (baseIds == null || baseIds.isEmpty() || baseIds.size() > MAX_SEARCH_BASES) {
+            throw new DomainException(
+                    HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_base_ids_invalid");
+        }
+        return normalizedQuery;
     }
 
     private List<String> filterByPolicyBoundary(List<String> baseIds) {
@@ -267,8 +376,11 @@ public class KnowledgeSearchService {
 
     private List<String> resolveInitialReadableBases(
             String owner, List<String> baseIds, boolean skipAccessCheck) {
+        if (skipAccessCheck) {
+            return List.copyOf(baseIds);
+        }
         Set<String> initialReadable = knowledgeService.filterReadableBaseIds(owner, baseIds);
-        if (!skipAccessCheck && !initialReadable.containsAll(baseIds)) {
+        if (!initialReadable.containsAll(baseIds)) {
             throw new DomainException(HttpStatus.NOT_FOUND, "knowledge_base_not_found");
         }
         return baseIds.stream().filter(initialReadable::contains).toList();
@@ -387,268 +499,14 @@ public class KnowledgeSearchService {
         return ordered;
     }
 
-    private SearchResult finalizeHits(
-            String normalizedQuery,
-            List<SearchHit> ordered,
-            int limit,
-            int contextBudget,
-            boolean rerankEnabled,
-            Double scoreThreshold,
-            List<String> channels,
-            List<String> degraded) {
-        List<SearchHit> reranked =
-                rerankEnabled
-                        ? rerankOrFallback(
-                                normalizedQuery, ordered, limit, channels, degraded, scoreThreshold)
-                        : ordered;
-        if (scoreThreshold != null
-                && Double.isFinite(scoreThreshold)
-                && !channels.contains("rerank")) {
-            reranked = reranked.stream().filter(hit -> hit.rank() >= scoreThreshold).toList();
-        }
-        List<SearchHit> merged = mergeAdjacentHits(reranked);
-        List<SearchHit> bounded = applyContextBudget(merged, contextBudget);
-        List<SearchHit> finalHits = bounded.size() > limit ? bounded.subList(0, limit) : bounded;
-        return new SearchResult(
-                finalHits, List.copyOf(channels), List.copyOf(new LinkedHashSet<>(degraded)));
-    }
-
     /**
      * 解析 Agent 默认或显式指定的检索知识库范围： - requestedBaseIds != null 且空列表：返回 Optional.empty()（关闭知识库检索）； -
      * requestedBaseIds != null 且非空：按权限过滤后返回； - requestedBaseIds == null：返回项目绑定库 ∪
      * 用户可读的部门库与公司公共库（按项目>部门>公司优先级去重，上限 20）。
      */
     public Optional<List<String>> resolveSearchableBaseIds(
-            String ownerId, String projectId, List<String> requestedBaseIds) {
-        String owner = KnowledgeService.requireText(ownerId, "owner_id_required");
-        if (requestedBaseIds != null) {
-            return resolveExplicitBaseIds(owner, requestedBaseIds);
-        }
-        return resolveDefaultBaseIds(owner, projectId);
-    }
-
-    private Optional<List<String>> resolveExplicitBaseIds(
-            String owner, List<String> requestedBaseIds) {
-        if (requestedBaseIds.isEmpty()) {
-            return Optional.empty();
-        }
-        List<String> deduped = List.copyOf(new LinkedHashSet<>(requestedBaseIds));
-        if (deduped.size() > MAX_SEARCH_BASES) {
-            throw new DomainException(
-                    HttpStatus.UNPROCESSABLE_ENTITY, "knowledge_scope_unavailable");
-        }
-        Set<String> readable = knowledgeService.filterReadableBaseIds(owner, deduped);
-        List<String> effective = deduped.stream().filter(readable::contains).toList();
-        return effective.isEmpty() ? Optional.empty() : Optional.of(effective);
-    }
-
-    private Optional<List<String>> resolveDefaultBaseIds(String owner, String projectId) {
-        Set<String> ordered = new LinkedHashSet<>();
-        addProjectBases(owner, projectId, ordered);
-        addSharedBases(owner, ordered);
-        if (ordered.isEmpty()) {
-            return Optional.empty();
-        }
-        List<String> result = new ArrayList<>(ordered);
-        if (result.size() > MAX_SEARCH_BASES) {
-            result = result.subList(0, MAX_SEARCH_BASES);
-        }
-        return Optional.of(Collections.unmodifiableList(result));
-    }
-
-    private void addProjectBases(String owner, String projectId, Set<String> ordered) {
-        if (projectId == null || projectId.isBlank()) {
-            return;
-        }
-        try {
-            for (KnowledgeBaseResponse b : knowledgeService.listProjectBases(owner, projectId)) {
-                ordered.add(b.id());
-            }
-        } catch (DomainException ignored) {
-            // 项目不存在或无权时跳过项目库
-        }
-    }
-
-    @SuppressWarnings("null")
-    private void addSharedBases(String owner, Set<String> ordered) {
-        // 合并当前用户可读的部门库与公司公共库（不自动混入未绑项目的个人库）
-        List<KnowledgeBaseEntity> sharedCandidates =
-                baseMapper.selectList(
-                        new LambdaQueryWrapper<KnowledgeBaseEntity>()
-                                .isNull(KnowledgeBaseEntity::getDeletedAt)
-                                .in(
-                                        KnowledgeBaseEntity::getVisibilityScope,
-                                        List.of(
-                                                VisibilityScope.DEPARTMENT.value(),
-                                                VisibilityScope.RESTRICTED.value(),
-                                                VisibilityScope.COMPANY.value()))
-                                .orderByDesc(KnowledgeBaseEntity::getUpdatedAt));
-        List<KnowledgeBaseEntity> readableShared =
-                knowledgeService.filterReadableBases(owner, sharedCandidates);
-        // 部门库与指定范围库优先于公司库
-        for (KnowledgeBaseEntity kb : readableShared) {
-            if (kb.getVisibilityScope() == VisibilityScope.DEPARTMENT
-                    || kb.getVisibilityScope() == VisibilityScope.RESTRICTED) {
-                ordered.add(kb.getId());
-            }
-        }
-        for (KnowledgeBaseEntity kb : readableShared) {
-            if (kb.getVisibilityScope() == VisibilityScope.COMPANY) {
-                ordered.add(kb.getId());
-            }
-        }
-    }
-
-    private List<SearchHit> rerankOrFallback(
-            String query,
-            List<SearchHit> hits,
-            int limit,
-            List<String> channels,
-            List<String> degraded,
-            Double scoreThreshold) {
-        if (!rerankClient.isConfigured() || hits.isEmpty()) {
-            return hits;
-        }
-        int count = Math.min(hits.size(), Math.max(limit, rerankClient.getCandidateLimit()));
-        List<SearchHit> candidates = hits.subList(0, count);
-        List<String> documents =
-                candidates.stream()
-                        .map(hit ->
-                                TextChunker.buildIndexText(
-                                        hit.text(), primaryLocator(hit), hit.title()))
-                        .toList();
-        long startNanos = System.nanoTime();
-        try {
-            List<RerankItem> results = rerankClient.rerank(query, documents, count);
-            Double minScore = scoreThreshold != null ? scoreThreshold : rerankClient.getMinScore();
-            List<SearchHit> reranked = filterRerankResults(candidates, results, minScore);
-            channels.add("rerank");
-            return reranked;
-        } catch (Exception e) {
-            String code =
-                    e instanceof RerankException re ? re.getCode() : e.getClass().getSimpleName();
-            log.warn(
-                    "Knowledge rerank failed, falling back to RRF ordering: code={}, candidates={},"
-                        + " elapsedMs={}",
-                    code,
-                    count,
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
-            degraded.add("rerank_unavailable");
-            return hits;
-        }
-    }
-
-    private static List<SearchHit> filterRerankResults(
-            List<SearchHit> candidates, List<RerankItem> results, Double minScore) {
-        List<SearchHit> reranked = new ArrayList<>(results.size());
-        for (RerankItem item : results) {
-            if (minScore != null && Double.isFinite(minScore) && item.relevanceScore() < minScore) {
-                continue;
-            }
-            SearchHit hit = candidates.get(item.index());
-            reranked.add(hit.withRanking(item.relevanceScore(), hit.channels()));
-        }
-        return reranked;
-    }
-
-    private static List<SearchHit> mergeAdjacentHits(List<SearchHit> hits) {
-        Map<String, List<SearchHit>> byDocVer = new LinkedHashMap<>();
-        for (SearchHit hit : hits) {
-            byDocVer.computeIfAbsent(
-                            hit.documentId() + ":" + hit.versionId(), k -> new ArrayList<>())
-                    .add(hit);
-        }
-        List<SearchHit> merged = new ArrayList<>();
-        for (List<SearchHit> group : byDocVer.values()) {
-            mergeGroup(group, merged);
-        }
-        merged.sort(RANK_ORDER);
-        return merged;
-    }
-
-    @SuppressWarnings("null")
-    private static void mergeGroup(List<SearchHit> group, List<SearchHit> merged) {
-        group.sort(Comparator.comparingInt(SearchHit::chunkOrdinal));
-        SearchHit current = null;
-        for (SearchHit hit : group) {
-            if (current != null && hit.chunkOrdinal() == current.chunkOrdinal() + 1) {
-                current = combineAdjacent(current, hit);
-            } else {
-                if (current != null) {
-                    merged.add(current);
-                }
-                current = hit;
-            }
-        }
-        if (current != null) {
-            merged.add(current);
-        }
-    }
-
-    private static SearchHit combineAdjacent(SearchHit current, SearchHit next) {
-        List<ChunkLocator> locs = new ArrayList<>(current.locators());
-        locs.addAll(next.locators());
-        Set<String> chans = new LinkedHashSet<>(current.channels());
-        chans.addAll(next.channels());
-        List<String> cids = new ArrayList<>(current.chunkIds());
-        cids.addAll(next.chunkIds());
-        return new SearchHit(
-                current.chunkId(),
-                current.documentId(),
-                current.versionId(),
-                current.title(),
-                current.text() + "\n" + next.text(),
-                List.copyOf(locs),
-                List.copyOf(chans),
-                Math.max(current.rank(), next.rank()),
-                next.chunkOrdinal(),
-                List.copyOf(cids),
-                current.knowledgeBaseId());
-    }
-
-    private List<SearchHit> applyContextBudget(List<SearchHit> hits, int budget) {
-        int remaining = budget;
-        List<SearchHit> result = new ArrayList<>();
-        for (SearchHit hit : hits) {
-            int tokens = TextChunker.countTokens(tokenCounter, hit.text());
-            if (tokens <= remaining) {
-                result.add(hit);
-                remaining -= tokens;
-                if (remaining == 0) {
-                    break;
-                }
-            } else if (remaining > 0) {
-                appendTruncatedHit(hit, remaining, result);
-                break;
-            } else {
-                break;
-            }
-        }
-        return result;
-    }
-
-    private void appendTruncatedHit(SearchHit hit, int remaining, List<SearchHit> result) {
-        int prefixLen = TextChunker.largestTokenPrefix(tokenCounter, hit.text(), remaining);
-        if (prefixLen > 0) {
-            result.add(
-                    new SearchHit(
-                            hit.chunkId(),
-                            hit.documentId(),
-                            hit.versionId(),
-                            hit.title(),
-                            hit.text().substring(0, prefixLen),
-                            hit.locators(),
-                            hit.channels(),
-                            hit.rank(),
-                            hit.chunkOrdinal(),
-                            hit.chunkIds(),
-                            hit.knowledgeBaseId()));
-        }
-    }
-
-    private static ChunkLocator primaryLocator(SearchHit hit) {
-        List<ChunkLocator> locators = hit.locators();
-        return locators != null && !locators.isEmpty() ? locators.get(0) : null;
+            String ownerId, @Nullable String projectId, @Nullable List<String> requestedBaseIds) {
+        return scopeResolver.resolveSearchableBaseIds(ownerId, projectId, requestedBaseIds);
     }
 
     private static SearchHit toSearchHit(ChunkProjection row, List<String> channels) {
@@ -667,4 +525,67 @@ public class KnowledgeSearchService {
                 List.of(row.id()),
                 row.knowledgeBaseId());
     }
+
+    /**
+     * 召回阶段的访问校验模式。
+     */
+    public enum AccessCheckMode {
+        VERIFY_READABLE,
+        PREVERIFIED_BASE_IDS
+    }
+
+    /**
+     * 单路或并发混合召回结果。
+     */
+    public record RecallResult(
+            List<SearchHit> hits,
+            List<String> searchedBaseIds,
+            List<String> channels,
+            List<String> degradedReasons,
+            long latencyMs) {}
+
+    /**
+     * 跨路融合、重排与上下文预算裁剪结果。
+     */
+    public record RerankPackResult(
+            List<SearchHit> hits,
+            List<String> channels,
+            List<String> degradedReasons,
+            List<String> rerankDegradedReasons,
+            boolean rerankApplied,
+            int inputCandidateCount,
+            int dedupedCount,
+            int totalTokens,
+            long latencyMs) {}
+
+    /**
+     * 跨路融合、重排与上下文裁剪请求参数。
+     */
+    public record RerankPackRequest(
+            String query,
+            @Nullable List<List<SearchHit>> candidateLists,
+            int topK,
+            int contextBudgetTokens,
+            boolean rerankEnabled,
+            @Nullable Double scoreThreshold,
+            boolean mergeAdjacent,
+            @Nullable List<String> priorChannels,
+            @Nullable List<String> priorDegraded) {}
+
+    private static String currentRunId() {
+        return ExecutionRuntimeScope.currentOptional()
+                .map(ctx -> ctx.identity().runId())
+                .filter(id -> id != null && !id.isBlank())
+                .orElse("-");
+    }
+
+    private record HybridRecallRaw(
+            boolean executed,
+            List<String> effectiveBases,
+            List<SearchHit> ordered,
+            List<String> channels,
+            List<String> degraded,
+            int versionsCount,
+            boolean useBaseScope,
+            int candidatesCount) {}
 }

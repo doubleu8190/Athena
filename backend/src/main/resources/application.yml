@@ -106,7 +106,9 @@ athena:
     api-key: ${ATHENA_RERANK_API_KEY:}
     model: ${ATHENA_RERANK_MODEL:qllama/bge-reranker-v2-m3}
     candidate-limit: ${ATHENA_RERANK_CANDIDATE_LIMIT:32}
-    min-score: ${ATHENA_RERANK_MIN_SCORE:0.2}
+    # bge-reranker-v2-m3 返回原始 logit，需与 score-normalization=sigmoid 成对配置。
+    min-score: ${ATHENA_RERANK_MIN_SCORE:0.82}
+    score-normalization: ${ATHENA_RERANK_SCORE_NORMALIZATION:sigmoid}
     timeout-seconds: ${ATHENA_RERANK_TIMEOUT_SECONDS:15.0}
     max-retries: ${ATHENA_RERANK_MAX_RETRIES:1}
   ocr:
@@ -145,19 +147,9 @@ athena:
       auth-session-retention-days: ${ATHENA_MAINTENANCE_AUTH_SESSION_RETENTION_DAYS:30}
       idempotency-retention-days: ${ATHENA_MAINTENANCE_IDEMPOTENCY_RETENTION_DAYS:7}
       soft-deleted-session-retention-days: ${ATHENA_MAINTENANCE_SOFT_DELETED_SESSION_RETENTION_DAYS:30}
-      orphan-eval-session-retention-hours: ${ATHENA_MAINTENANCE_ORPHAN_EVAL_SESSION_RETENTION_HOURS:24}
       memory-reconcile-enabled: ${ATHENA_MAINTENANCE_MEMORY_RECONCILE_ENABLED:true}
       memory-reconcile-page-size: ${ATHENA_MAINTENANCE_MEMORY_RECONCILE_PAGE_SIZE:200}
       memory-reconcile-max-pages: ${ATHENA_MAINTENANCE_MEMORY_RECONCILE_MAX_PAGES:50}
-  eval:
-    enabled: ${ATHENA_EVAL_ENABLED:true}
-    max-concurrency: ${ATHENA_EVAL_MAX_CONCURRENCY:4}
-    poll-interval-ms: ${ATHENA_EVAL_POLL_INTERVAL_MS:1500}
-    reclaim-interval-ms: ${ATHENA_EVAL_RECLAIM_INTERVAL_MS:30000}
-    default-trial-timeout-seconds: ${ATHENA_EVAL_DEFAULT_TRIAL_TIMEOUT_SECONDS:120}
-    default-tool-execution-mode: ${ATHENA_EVAL_DEFAULT_TOOL_EXECUTION_MODE:MOCK_EXTERNAL}
-    trial-lease-seconds: ${ATHENA_EVAL_TRIAL_LEASE_SECONDS:60}
-    lease-renew-interval-ms: ${ATHENA_EVAL_LEASE_RENEW_INTERVAL_MS:10000}
   tool:
     retry:
       max-retries: ${ATHENA_TOOL_RETRY_MAX_RETRIES:2}
@@ -166,6 +158,26 @@ athena:
       total-timeout-ms: ${ATHENA_TOOL_RETRY_TOTAL_TIMEOUT_MS:30000}
       same-args-circuit-limit: ${ATHENA_TOOL_RETRY_SAME_ARGS_CIRCUIT_LIMIT:2}
       same-tool-circuit-limit: ${ATHENA_TOOL_RETRY_SAME_TOOL_CIRCUIT_LIMIT:3}
+  observability:
+    otlp:
+      enabled: ${ATHENA_OTLP_ENABLED:false}
+      endpoint: ${ATHENA_OTLP_ENDPOINT:http://localhost:3000/api/public/otel/v1/traces}
+      authorization-header: ${ATHENA_OTLP_AUTHORIZATION_HEADER:}
+      service-name: ${ATHENA_OTLP_SERVICE_NAME:athena-backend}
+      timeout-ms: ${ATHENA_OTLP_TIMEOUT_MS:3000}
+      max-in-flight-exports: ${ATHENA_OTLP_MAX_IN_FLIGHT_EXPORTS:64}
+  rag:
+    default-org-id: ${ATHENA_RAG_DEFAULT_ORG_ID:default}
+    execution-timeout-seconds: ${ATHENA_RAG_EXECUTION_TIMEOUT_SECONDS:120}
+    max-concurrent-executions: ${ATHENA_RAG_MAX_CONCURRENT_EXECUTIONS:16}
+    recall-timeout-seconds: ${ATHENA_RAG_RECALL_TIMEOUT_SECONDS:30}
+    max-concurrent-recall-tasks: ${ATHENA_RAG_MAX_CONCURRENT_RECALL_TASKS:64}
+    default-candidate-limit-per-query: ${ATHENA_RAG_DEFAULT_CANDIDATE_LIMIT_PER_QUERY:20}
+    default-parallel-queries: ${ATHENA_RAG_DEFAULT_PARALLEL_QUERIES:4}
+    default-top-k: ${ATHENA_RAG_DEFAULT_TOP_K:6}
+    default-context-budget-tokens: ${ATHENA_RAG_DEFAULT_CONTEXT_BUDGET_TOKENS:3000}
+    builtin-subagent-max-iterations: ${ATHENA_RAG_BUILTIN_SUBAGENT_MAX_ITERATIONS:10}
+    builtin-subagent-timeout-seconds: ${ATHENA_RAG_BUILTIN_SUBAGENT_TIMEOUT_SECONDS:180}
   guardrails:
     enabled: ${ATHENA_GUARDRAILS_ENABLED:true}
   http-client:

@@ -96,21 +96,18 @@ public class DatabaseMaintenanceScheduler {
         int purgedAuth = purgeAuthSessions(now, batchSize);
         int purgedIdempotency = purgeIdempotencyRequests(now, batchSize);
         int purgedSoftDeletedSessions = purgeSoftDeletedSessions(now, batchSize);
-        int purgedOrphanEvalSessions = purgeOrphanedEvalSessions(now, batchSize);
         int reconciledMemoryOrphans = reconcileMemoryVectors();
 
         if (purgedAuth > 0
                 || purgedIdempotency > 0
                 || purgedSoftDeletedSessions > 0
-                || purgedOrphanEvalSessions > 0
                 || reconciledMemoryOrphans > 0) {
             log.info(
                     "db_maintenance_cycle_completed auth_sessions={} idempotency_requests={} "
-                            + "soft_deleted_sessions={} orphan_eval_sessions={} memory_orphans={}",
+                            + "soft_deleted_sessions={} memory_orphans={}",
                     purgedAuth,
                     purgedIdempotency,
                     purgedSoftDeletedSessions,
-                    purgedOrphanEvalSessions,
                     reconciledMemoryOrphans);
         }
     }
@@ -150,20 +147,6 @@ public class DatabaseMaintenanceScheduler {
                 });
     }
 
-    private int purgeOrphanedEvalSessions(Instant now, int batchSize) {
-        Instant cutoff = now.minus(Duration.ofHours(Math.max(1, config.orphanEvalSessionRetentionHours())));
-        return runBatchLoop(
-                "orphan_eval_sessions",
-                batchSize,
-                () -> {
-                    List<String> ids = maintenanceMapper.selectOrphanedEvalSessionIds(cutoff, batchSize);
-                    if (ids == null || ids.isEmpty()) {
-                        return 0;
-                    }
-                    return sessionPurgeService.purgeSessionsByIds(ids);
-                });
-    }
-
     private int reconcileMemoryVectors() {
         if (!config.memoryReconcileEnabled()) {
             return 0;
@@ -175,7 +158,7 @@ public class DatabaseMaintenanceScheduler {
                     config.memoryReconcileMaxPages());
             return result.deletedOrphans();
         } catch (Exception e) {
-            log.warn("memory_qdrant_reconcile_failed err={}", e.getMessage());
+            log.warn("memory_qdrant_reconcile_failed err_type={}", e.getClass().getSimpleName(), e);
             return 0;
         }
     }
@@ -191,7 +174,11 @@ public class DatabaseMaintenanceScheduler {
                 }
             }
         } catch (Exception e) {
-            log.warn("db_maintenance_stage_failed stage={} err={}", stage, e.getMessage());
+            log.warn(
+                    "db_maintenance_stage_failed stage={} err_type={}",
+                    stage,
+                    e.getClass().getSimpleName(),
+                    e);
         }
         return total;
     }

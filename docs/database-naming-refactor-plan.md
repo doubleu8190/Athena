@@ -1,3 +1,5 @@
+> [!NOTE] 历史归档文档：后端内嵌的 `com.athena.eval` 模块与 `eval_*` 表已移除，评测能力已迁移至独立 `eval/` 子项目。
+
 # Athena 数据库字段命名全栈规范化实施文档
 
 > 本文档基于 [database-schema.md](./database-schema.md) 的字段命名审查结果与架构对齐决策制定，用于指导数据库基线、后端持久层与服务层、OpenAPI 契约、前端工程及数据库文档的同步改造。

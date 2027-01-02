@@ -60,8 +60,7 @@ export interface ThreadForkRequest {
     | "USER_EDIT"
     | "USER_RETRY"
     | "MODEL_SWITCH"
-    | "ADMIN_DEBUG"
-    | "EVAL_REPLAY";
+    | "ADMIN_DEBUG";
   state_patch?: Record<string, unknown>;
   override_model_profile_id?: string;
   resume_immediately?: boolean;

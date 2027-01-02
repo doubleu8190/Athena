@@ -74,7 +74,6 @@ public class RunService {
     private static final String BRANCH_ID_PREFIX = "br";
     private static final String DEFAULT_BRANCH_NAME = "main";
     private static final String ORIGIN_USER = "user";
-    private static final String ORIGIN_EVAL = "eval";
     private static final int DEFAULT_MAX_ATTEMPTS = 3;
     private static final String ERROR_BRANCH_NOT_FOUND = "branch_not_found";
     private static final String ERROR_BRANCH_NOT_ACTIVE = "branch_not_active";
@@ -148,13 +147,7 @@ public class RunService {
 
     @Transactional(rollbackFor = Exception.class)
     public RunResponse createRun(String sessionId, String ownerId, RunSubmitRequest req) {
-        return createRunInternal(sessionId, ownerId, req, SessionOrigin.USER, null);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public RunResponse createEvalRun(
-            String sessionId, String ownerId, String evalTrialId, RunSubmitRequest req) {
-        return createRunInternal(sessionId, ownerId, req, SessionOrigin.EVAL, evalTrialId);
+        return createRunInternal(sessionId, ownerId, req, SessionOrigin.USER);
     }
 
     public RunListResponse listRuns(RunListQuery query) {
@@ -268,8 +261,7 @@ public class RunService {
         retry.setGraphVersionId(original.getGraphVersionId());
         retry.setSessionId(sessionId);
         retry.setOwnerId(ownerId);
-        retry.setOrigin(original.getOrigin() == null ? ORIGIN_USER : original.getOrigin());
-        retry.setEvalTrialId(original.getEvalTrialId());
+        retry.setOrigin(ORIGIN_USER);
         retry.setModelProfileId(original.getModelProfileId());
         retry.setRetryOfRunId(original.getId());
         retry.setMetadata(
@@ -304,7 +296,6 @@ public class RunService {
                                 true,
                                 original.getTriggerPayload(),
                                 true,
-                                original.getEvalTrialId(),
                                 original.getMetadata()));
         GraphRunEntity forkedRun = graphRunMapper.selectById(forked.runId());
         if (forkedRun == null) {
@@ -356,8 +347,7 @@ public class RunService {
             String sessionId,
             String ownerId,
             RunSubmitRequest req,
-            SessionOrigin origin,
-            String evalTrialId) {
+            SessionOrigin origin) {
         String requestId = requireRequestId(req == null ? null : req.requestId());
         String text = req.text() == null ? "" : req.text().trim();
         if (text.isEmpty() || text.length() > RunModels.MAX_TEXT_LENGTH) {
@@ -402,8 +392,7 @@ public class RunService {
         run.setGraphVersionId(graphVersionBindingResolver.resolveForNewRun(thread, branch));
         run.setSessionId(sessionId);
         run.setOwnerId(ownerId);
-        run.setOrigin(origin == SessionOrigin.EVAL ? ORIGIN_EVAL : ORIGIN_USER);
-        run.setEvalTrialId(evalTrialId);
+        run.setOrigin(ORIGIN_USER);
         run.setModelProfileId(modelProfileId);
         run.setMetadata(metadata);
         run.setTriggerType(GraphRunTriggerType.USER_MESSAGE);

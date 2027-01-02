@@ -1,3 +1,5 @@
+> [!NOTE] 历史归档文档：后端内嵌的 `com.athena.eval` 模块与 `eval_*` 表已移除，评测能力已迁移至独立 `eval/` 子项目。
+
 # Athena Graph Engine 阶段 1 实施计划（Java 25 Pregel 内核与 Checkpointer 基座）
 
 本文档对应架构设计 [athena-graph-engine-design.md](file:///Users/udouble/Documents/code/Athena_Java/docs/athena-graph-engine-design.md) 第 10.1 节的阶段 1 范围，并配套迁移脚本 [V23__add_graph_engine_foundation.sql](file:///Users/udouble/Documents/code/Athena_Java/backend/src/main/resources/db/migration/V23__add_graph_engine_foundation.sql) 与迁移集成测试 [GraphEngineMigrationPgTest.java](file:///Users/udouble/Documents/code/Athena_Java/backend/src/test/java/com/athena/graph/migration/GraphEngineMigrationPgTest.java)。

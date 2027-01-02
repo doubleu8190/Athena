@@ -22,7 +22,6 @@ public class SessionEntity {
     private Instant updatedAt;
     private Instant deletedAt;
     private SessionOrigin origin;
-    private String evalTrialId;
 
     public String getId() {
         return id;
@@ -94,13 +93,5 @@ public class SessionEntity {
 
     public void setOrigin(SessionOrigin origin) {
         this.origin = origin;
-    }
-
-    public String getEvalTrialId() {
-        return evalTrialId;
-    }
-
-    public void setEvalTrialId(String evalTrialId) {
-        this.evalTrialId = evalTrialId;
     }
 }

@@ -115,8 +115,6 @@ class ArchitectureGuardrailTest {
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.payload",
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.editableSchema",
                 "com.athena.graph.checkpoint.entity.InterruptTicketEntity.decision",
-                "com.athena.eval.entity.EvalCheckpointSnapshotEntity.checkpointMetadata",
-                "com.athena.eval.entity.EvalCheckpointSnapshotEntity.blobsBundle",
                 "com.athena.graph.checkpoint.entity.CheckpointEntity.metadata",
                 "com.athena.graph.checkpoint.entity.GraphRunEntity.metadata",
                 "com.athena.graph.checkpoint.entity.GraphRunEntity.triggerPayload",
@@ -724,35 +722,6 @@ class ArchitectureGuardrailTest {
         assertTrue(
                 violations.isEmpty(),
                 () -> "com.athena.graph.core 与 com.athena.graph.runtime 禁止依赖 Spring/MyBatis/MyBatis-Plus：\n"
-                        + String.join("\n", violations));
-    }
-
-    @Test
-    void eval_grader_and_worker_must_not_depend_on_graph_mappers() {
-        JavaClasses classes =
-                new ClassFileImporter()
-                        .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
-                        .importPackages("com.athena.eval.grader", "com.athena.eval.worker");
-
-        List<String> violations = new ArrayList<>();
-        for (JavaClass origin : classes) {
-            for (Dependency dep : origin.getDirectDependenciesFromSelf()) {
-                String targetName = dep.getTargetClass().getName();
-                String targetPkg = dep.getTargetClass().getPackageName();
-                boolean isCheckpointMapper = isPackageOrSubpackage(targetPkg, "com.athena.graph.checkpoint.mapper");
-                boolean isEvidenceProjectionMapper =
-                        "com.athena.eval.grader.GraphTrialEvidenceCollector".equals(origin.getName())
-                                && isPackageOrSubpackage(targetPkg, "com.athena.graph.projection")
-                                && targetName.endsWith("Mapper");
-                if (isCheckpointMapper || isEvidenceProjectionMapper) {
-                    violations.add(origin.getName() + " -> " + targetName);
-                }
-            }
-        }
-
-        assertTrue(
-                violations.isEmpty(),
-                () -> "eval.grader 与 eval.worker 禁止直接依赖 graph.checkpoint.mapper（须经 Workflow Facade 访问）：\n"
                         + String.join("\n", violations));
     }
 
